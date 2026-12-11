@@ -3,6 +3,7 @@ import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
 import { canImg, lookOf, LOOKS } from './icons.js';
+import { cameraSVG, printSVG } from './scenes.js';
 
 // ---------- little helpers
 function h(tag, attrs = {}, ...kids) {
@@ -396,7 +397,7 @@ const RITUAL_LINES = {
 };
 function RollProgress(kind, sub, stock) {
   const CELLS = 14;
-  let txt, ttl, stop, cells, stage, lcd, phase = -1;
+  let txt, ttl, stop, cells, stage, lcd, phase = -1, lever, reveal, last = -1;
   // loading the roll in is shown as the film going into the camera, and it only moves as fast as the real import does
   const PHASES = [[0, 'Opening the back'], [0.04, 'Dropping in the canister'], [0.15, 'Threading the leader'], [0.35, 'Winding on'], [0.97, 'Closing the back']];
   return {
@@ -405,27 +406,30 @@ function RollProgress(kind, sub, stock) {
       ttl = h('h2.rtitle'); txt = h('p.sub', {}, sub || '');
       if (kind === 'wind') {
         lcd = h('b', {}, '0');
-        stage = h('div.ld.cam', {}, h('div.ld-body'), h('div.ld-chamber'), h('div.ld-spool', {}, h('i'), h('i'), h('i')), h('div.ld-strip'),
-          h('div.ld-can', {}, canImg(stock, 'can-img')), h('div.ld-door', {}, h('span', {}, 'LARPROOM')), h('div.ld-lcd', {}, lcd));
+        stage = h('div.ld.cam', {}, h('div.ld-svg'), h('div.ld-can', {}, canImg(stock, 'can-img')), h('div.ld-door', {}, h('span', {}, 'LARPROOM')), h('div.ld-lcd', {}, lcd));
+        stage.firstChild.innerHTML = cameraSVG(); lever = stage.querySelector('.cm-lever'); reveal = stage.querySelector('.cm-reveal'); last = -1;
         ttl.textContent = PHASES[0][1];
         el.append(h('div.sheet.ritual', {}, ttl, stage, txt));
         return;
       }
-      cells = Array.from({ length: CELLS }, () => h('i'));
-      el.append(h('div.sheet.ritual', {}, ttl, h(`div.rstrip.${kind}`, {}, h('div.rfilm', {}, ...cells)), txt));
+      stage = h('div.ld.pr', {}); stage.innerHTML = printSVG(CELLS); cells = [...stage.querySelectorAll('.pc')];
+      el.append(h('div.sheet.ritual', {}, ttl, stage, txt));
       stop = cycle(ttl, RITUAL_LINES[kind]);
     },
     set(f, t) {
       if (t) txt.textContent = t;
       if (kind === 'wind') {
         stage.style.setProperty('--p', f);
+        reveal.setAttribute('width', String(Math.round(Math.min(1, f / 0.35) * 290)));
         stage.classList.toggle('shut', f >= 0.97);
-        const n = parseInt(t, 10); if (n >= 0) lcd.textContent = String(n);
+        const n = parseInt(t, 10); if (n >= 0) { lcd.textContent = String(n); if (n !== last) { last = n; replay(lever, 'flick'); } }
         let at = 0; PHASES.forEach(([p], i) => { if (f >= p) at = i; });
         if (at !== phase) { phase = at; ttl.textContent = PHASES[at][1]; replay(ttl, 'titleIn'); sfx('click'); }
         return;
       }
-      const n = Math.round(f * CELLS); cells.forEach((c, i) => c.classList.toggle('lit', i < n));
+      const n = Math.floor(f * CELLS);
+      stage.style.setProperty('--q', f >= 1 ? 1 : (f * CELLS) % 1);
+      cells.forEach((c, i) => c.classList.toggle('lit', i < n));
     },
     closed() { if (stop) stop(); },
     hints: () => [],
@@ -1196,20 +1200,125 @@ function LarpResults(dir, roll, reveal) {
       const wrap = h(`div.frames.s.${reveal && !REDUCED ? 'hang' : 'rise'}`, { style: { width: `${Math.min(100, row.length / 6 * 100)}%`, animationDelay: reveal ? `${r * 420}ms` : '0ms', '--tilt': `${((r * 37) % 5 - 2) * 0.35}deg` } }, cv);
       if (reveal && !REDUCED) setTimeout(() => { if (reveal) { sfx('click'); input.rumble(0.15, 0, 30); } }, r * 420);
       const cellW = 1 / (row.length + (row.length + 1) * (2 / 36));
-      row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index), oncontextmenu: (e) => popAt([['Look closer', () => big(f.index)], ['Print the roll\u2026', () => current.actions('menu')]], e) })));
+      row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index), oncontextmenu: (e) => popAt([['Look closer', () => big(f.index)], ['Print this frame', () => exportFrame(f.index)], ['Print the roll\u2026', () => current.actions('menu')]], e) })));
       box.append(wrap);
     }
     focusFirst(box);
   }
-  function big(i) {
-    openOverlay({
+  // the reel: zoom into the strip and slide from frame to frame, like winding film through a viewer.
+  // Slide with the arrows or D-pad, drag or swipe, scroll, tap a frame next to this one, or tap a tick at the bottom.
+  function big(start) {
+    let idx = start, root, track, counter, dots, slotW = 1, H = 1, drag = null, wheelAt = 0, ro;
+    const slots = [], done = new Set(), RATIO = 40 / 35;      // a strip frame is 40 wide for every 35 tall
+    async function fill(i) {
+      if (i < 0 || i >= frames.length || done.has(i)) return;
+      done.add(i);
+      try {
+        const c = await loadScan(i);
+        const k = 840 / Math.max(c.width, c.height);
+        let src = c;
+        if (k < 1) { src = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)); src.getContext('2d').drawImage(c, 0, 0, src.width, src.height); }
+        const st = render.stripFrame(src, i, s, { push: roll.push });
+        const cv = h('canvas', { width: st.width, height: st.height });
+        cv.getContext('2d').drawImage(st, 0, 0);
+        slots[i].append(cv);
+      } catch { done.delete(i); }
+    }
+    const near = () => { for (let d = 0; d <= 4; d++) { fill(idx + d); fill(idx - d); } };
+    function place(anim, extra = 0) {
+      track.style.transition = anim && !REDUCED ? 'transform .42s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
+      track.style.transform = `translateX(${root.clientWidth / 2 - (idx + 0.5) * slotW + extra}px)`;
+      slots.forEach((e, i) => e.classList.toggle('on', i === idx));
+      dots.forEach((e, i) => e.classList.toggle('on', i === idx));
+      counter.textContent = `Frame ${idx + 1} of ${frames.length}`;
+    }
+    function go(to) {
+      const n = Math.max(0, Math.min(frames.length - 1, to));
+      if (n === idx) { place(true); return false; }
+      idx = n; near(); place(true); sfx('click'); input.rumble(0.12, 0, 25);
+      return true;
+    }
+    function layout() {
+      H = Math.max(180, Math.min(root.clientHeight * 0.64, 640)); slotW = H * RATIO;
+      track.style.height = `${H}px`; track.style.marginTop = `${-H / 2}px`;
+      slots.forEach((e) => { e.style.width = `${slotW}px`; e.style.height = `${H}px`; });
+      place(false);
+    }
+    return openOverlay({
+      modal: true,
       mount(el) {
-        el.className = 'bigview';
-        loadScan(i).then((c) => { const st = render.stripFrame(c, i, s, { push: roll.push }); const cv = h('canvas', { width: st.width, height: st.height }); cv.getContext('2d').drawImage(st, 0, 0); el.append(cv); });
+        el.className = 'reelview'; root = el;
+        track = h('div.rtrack', {}, ...frames.map((f, i) => { const e = h('div.rslot'); slots[i] = e; return e; }));
+        counter = h('div.rcount');
+        dots = frames.map((f, i) => h('i', { onclick: () => go(i) }));
+        el.append(h('div.rstage', {}, track, counter, h('div.rdots', {}, ...dots),
+          h('button.btn.rback', { onclick: () => closeOverlay() }, 'Back to the roll'),
+          h('button.btn.rprint', { onclick: () => exportFrame(idx) }, 'Print this frame')));
+        near();
+        el.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('button, .rdots')) return;
+          drag = { x: e.clientX, dx: 0, v: 0, last: e.clientX, lt: performance.now(), moved: false };
+          el.setPointerCapture(e.pointerId);
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!drag) return;
+          drag.dx = e.clientX - drag.x;
+          if (Math.abs(drag.dx) > 6) drag.moved = true;
+          const now = performance.now(); drag.v = (e.clientX - drag.last) / Math.max(1, now - drag.lt); drag.last = e.clientX; drag.lt = now;
+          if (drag.moved) { el.classList.add('dragging'); place(false, drag.dx); }
+        });
+        const end = (e) => {
+          if (!drag) return;
+          const d = drag; drag = null; el.classList.remove('dragging');
+          if (!d.moved) {   // a tap on a frame beside this one slides to it
+            const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.rslot');
+            const i = hit ? slots.indexOf(hit) : -1;
+            if (i >= 0 && i !== idx) go(i); else place(true);
+            return;
+          }
+          let step = -Math.round((d.dx + d.v * 220) / slotW);
+          step = Math.max(-3, Math.min(3, step));
+          if (!step && Math.abs(d.dx) > slotW * 0.2) step = d.dx < 0 ? 1 : -1;
+          go(idx + step);
+        };
+        el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+        el.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const now = performance.now(); if (now - wheelAt < 220) return;
+          const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+          if (Math.abs(d) < 8) return;
+          wheelAt = now; go(idx + (d > 0 ? 1 : -1));
+        }, { passive: false });
+        ro = new ResizeObserver(layout); ro.observe(el);
       },
-      hints: () => [['b', 'Back']],
-      actions(a) { if (a === 'a' || a === 'b') { closeOverlay(); return; } return true; },
+      closed() { if (ro) ro.disconnect(); },
+      hints: () => [['dpad', 'Slide', null], ['lb', 'Jump', null], ['menu', 'Print frame'], ['b', 'Back']],
+      actions(a) {
+        if (a === 'left') { go(idx - 1); return true; }
+        if (a === 'right') { go(idx + 1); return true; }
+        if (a === 'lb') { go(idx - 6); return true; }
+        if (a === 'rb') { go(idx + 6); return true; }
+        if (a === 'menu') { exportFrame(idx); return true; }
+        if (a === 'a' || a === 'b') { closeOverlay(); return true; }
+        return true;
+      },
     });
+  }
+  async function exportFrame(i) {
+    const out = `${dir}${SEP}Developed`, f = frames[i];
+    const prog = openOverlay(RollProgress('print', ''));
+    try {
+      prog.set(0.15, `Frame ${i + 1}`);
+      const r = await lab.developFull(framePath(dir, f), roll, f, s, {});
+      let c = render.finish(lab.toCanvas(r), f, i, { ...roll, border: 'strip' }, s, roll.date ? f.taken || f.time : null);
+      c = sized(c);
+      prog.set(0.8, `Frame ${i + 1}`);
+      const file = `${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`;
+      await api.writeFile(file, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
+      prog.set(1);
+      closeOverlay();
+      openOverlay(Confirm('Printed', `Frame ${i + 1} is in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
+    } catch (e) { closeOverlay(); toast('Printing stopped: ' + e.message, 6000); }
   }
   async function exportRoll(what) {
     const out = `${dir}${SEP}Developed`;

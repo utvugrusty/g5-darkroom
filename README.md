@@ -7,13 +7,52 @@ Film simulation for RAW photos, built on [M-Film](https://github.com/HNGSeries/m
 
 Works with a controller (Steam Deck), touch, or keyboard and mouse.
 
-## Getting the Mac app
+## Download
 
-1. Open the latest [release](https://github.com/utvugrusty/larproom/releases) (or the latest run under **Actions**) and download `Larproom-…-mac.zip`.
-2. Unzip it and put **Larproom.app** where you want it to live: a folder on your Mac, or a flash drive.
-   The app keeps its `Rolls` and `data` folders right next to itself.
-3. The first time, **right-click the app → Open → Open**. The app isn't signed with an Apple
-   developer account, so macOS asks once.
+Get the newest files from the [latest release](https://github.com/utvugrusty/larproom/releases/latest).
+Pick the one for your computer. Put it anywhere you like: a folder, or a USB stick or SSD. The app keeps its
+`Rolls` and `data` folders right next to itself, so the whole folder moves with you.
+
+None of the apps are signed with a paid developer account, so each system asks once before it will open one.
+
+### Mac
+
+1. Download `Larproom-…-mac.zip` and unzip it.
+2. Put **Larproom.app** where you want it to live.
+3. The first time, **right-click the app → Open → Open**.
+
+### Windows
+
+1. Download `Larproom-…-windows-portable.exe`. It's one file and needs no installer.
+2. Double-click it. If Windows says it protected your PC, click **More info → Run anyway**.
+
+### Linux and Steam Deck
+
+1. Download `Larproom-…-linux.AppImage`.
+2. Make it runnable: right-click → **Properties → Permissions → Allow executing**, or run `chmod +x` on it in a terminal.
+3. Double-click it to start.
+
+**On a Steam Deck**, do this in Desktop Mode, then to play with the controller in Game Mode:
+open **Steam** in Desktop Mode → **Games → Add a Non-Steam Game to My Library** → **Browse**, pick the AppImage, and add it.
+After that it shows up in your Game Mode library like any game.
+
+### Your own folder on a USB stick
+
+When you update from a Mac, Windows or Linux copy of Larproom, the app also downloads the other two apps into the same folder
+(`Larproom (Windows).exe` and `Larproom (Linux).AppImage`). Put that folder on a USB stick and you have all three.
+
+## Steam Deck and controller support
+
+Larproom is built to be used with a controller as well as a mouse, touch or keyboard.
+Every screen can be driven with the sticks, D-pad and buttons, the on-screen hints change to show what each button does,
+and the bottom of the screen always shows what's available. Controllers work the same on Mac, Windows and Linux,
+not only on a Steam Deck. See **Controls** below.
+
+The Steam Deck layout is built from the controller side, but it hasn't had much time on real Steam Deck hardware yet.
+If a button doesn't respond in Game Mode, check that Steam's controller layout for the app is set to a regular **Gamepad**.
+
+Photos can come from a card reader, a folder, or individual files. Most RAW formats are supported, including Nikon NEF, Sony ARW,
+Canon CR2 and CR3, Fujifilm RAF, Olympus ORF, Panasonic RW2 and Adobe DNG.
 
 ## Updates
 
