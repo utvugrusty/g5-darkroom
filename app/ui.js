@@ -1009,21 +1009,48 @@ function LarpLoad(prev) {
 }
 
 // ---------- LARPLAB: the tank
+// what the lab actually does to each kind of film, and for about how long (minutes). The first step is the one pushing stretches.
+const PROCESS_STEPS = {
+  'C-41': [['Pre-wash', 1], ['Developer', 3.25], ['Bleach-fix', 6.5], ['Wash', 3], ['Stabilizer', 1]],
+  'E-6': [['First developer', 6], ['Wash', 2], ['Reversal', 2], ['Colour developer', 6], ['Pre-bleach', 2], ['Bleach', 6], ['Fixer', 4], ['Wash', 4], ['Final rinse', 1]],
+  'B&W': [['Developer', 8], ['Stop bath', 1], ['Fixer', 5], ['Wash', 10], ['Wetting agent', 1]],
+  'K-14': [['Backing removal', 1], ['First developer', 3], ['Red re-exposure', 1], ['Cyan developer', 4], ['Blue re-exposure', 1], ['Yellow developer', 4], ['Magenta developer', 4], ['Bleach', 5], ['Fixer', 4], ['Wash', 3]],
+};
+function processSteps(stock, push) {
+  const base = PROCESS_STEPS[stock.process] || PROCESS_STEPS[stock.process === 'X-Pro' ? 'C-41' : stock.kind === 'bw' ? 'B&W' : 'C-41'];
+  const devAt = base.findIndex(([n]) => /developer/i.test(n));
+  return base.map(([n, m], i) => [n, i === devAt ? m * Math.pow(1.35, push || 0) : m]);
+}
 function LarpDevelop(dir, roll, fresh) {
   const s = byKey(roll.stock);
   const frames = roll.frames || [];
-  let scene, timer, note, btn, running = false, skip = false;
-  // a development time that feels right: longer when pushed, shorter when pulled
-  const minutes = Math.max(4, 7.5 * Math.pow(1.4, roll.push || 0));
+  const steps = processSteps(s, roll.push);
+  const total = steps.reduce((t, [, m]) => t + m, 0) * 60;    // seconds on the clock
+  let scene, timer, note, btn, chips, running = false, quiet = false;
   const fmtT = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  // where the roll is in the process, for a fraction p of the real work done
+  function paintStep(p) {
+    let t = p * total, at = steps.length - 1, inStep = 1;
+    for (let i = 0, acc = 0; i < steps.length; i++) { const d = steps[i][1] * 60; if (t < acc + d) { at = i; inStep = (t - acc) / d; break; } acc += d; }
+    timer.textContent = fmtT(total * (1 - p));
+    chips.forEach((c, i) => { c.classList.toggle('done', i < at || p >= 1); c.classList.toggle('now', i === at && p < 1); c.style.setProperty('--f', i < at ? 1 : i === at ? inStep : 0); });
+    if (p < 1) note.textContent = `Step ${at + 1} of ${steps.length}: ${steps[at][0]}${at === 0 && roll.push ? ` (${fmtPush(roll.push).toLowerCase()}, ${roll.push > 0 ? 'longer' : 'shorter'})` : ''}`;
+    return at;
+  }
   async function run() {
     if (running) return; running = true;
-    btn.textContent = 'Skip the wait'; btn.onclick = () => { skip = true; scene.classList.add('fast'); };
+    btn.textContent = 'Skip the show'; btn.onclick = () => { quiet = true; scene.classList.add('fast'); btn.disabled = true; btn.textContent = 'Developing…'; };
     scene.classList.add('dev'); paintHints();
-    note.textContent = roll.push ? `${fmtPush(roll.push)}: it stays in a little ${roll.push > 0 ? 'longer' : 'shorter'}.` : 'Agitate, wait, agitate…';
-    let shown = minutes * 60, last = performance.now();
-    const tick = setInterval(() => { const now = performance.now(); shown = Math.max(0, shown - (now - last) / 1000 * (skip ? 40 : 9)); last = now; timer.textContent = fmtT(shown); }, 100);
-    const agitate = setInterval(() => { if (skip) return; replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh'); }, 2600);
+    // the clock follows the real work: frames done, plus a guess at how far into the next one we are
+    let done = 0, t0 = performance.now(), lastAt = t0, shownP = 0, step = -1;
+    const tick = setInterval(() => {
+      const now = performance.now(), per = done ? (lastAt - t0) / done : 4000;
+      const est = Math.min(done + 1, done + Math.min(0.95, (now - lastAt) / per)) / frames.length;
+      shownP = Math.max(shownP, Math.min(est, (done + 0.97) / frames.length));
+      const at = paintStep(shownP);
+      if (at !== step) { step = at; if (!quiet) sfx('click'); }
+    }, 100);
+    const agitate = setInterval(() => { if (quiet || !/developer|bleach|fix/i.test(steps[Math.max(0, step)][0])) return; replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh'); }, 2600);
     replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh');
     try {
       for (let i = 0; i < frames.length; i++) {
@@ -1034,41 +1061,41 @@ function LarpDevelop(dir, roll, fresh) {
         const c = render.shape(lab.toCanvas(r), 0, 'orig');
         if (roll.date) render.stamp(c, f.taken);
         await api.writeFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`, await render.jpeg(c, 0.9));
-        scene.style.setProperty('--p', (i + 1) / frames.length);
-        note.textContent = `${i + 1} of ${frames.length} frames through the tank`;
+        done = i + 1; lastAt = performance.now();
       }
       roll.developed = true; roll.developedAt = Date.now();
       await api.saveRoll(dir, roll);
       clearInterval(tick); clearInterval(agitate);
-      timer.textContent = '00:00'; sfx('ding'); input.rumble(0.3, 0.6, 160);
+      paintStep(1); sfx('ding'); input.rumble(0.3, 0.6, 160);
       scene.classList.add('done'); note.textContent = 'Fixed and rinsed. Hanging it up to dry…';
-      await new Promise((r) => setTimeout(r, skip || REDUCED ? 150 : 1100));
-      go(LarpResults(dir, roll, true));
+      await new Promise((r) => setTimeout(r, quiet || REDUCED ? 150 : 1100));
+      go(LarpResults(dir, roll, !quiet));
     } catch (e) {
       clearInterval(tick); clearInterval(agitate); running = false;
-      scene.classList.remove('dev'); btn.textContent = 'Try again'; btn.onclick = run;
+      scene.classList.remove('dev'); btn.disabled = false; btn.textContent = 'Try again'; btn.onclick = run;
       toast('The lab stopped: ' + e.message, 6000);
     }
   }
   return {
     larp: true, title: ['Shoot blind', roll.name],
     mount(root) {
-      timer = h('div.timer', {}, fmtT(minutes * 60));
+      timer = h('div.timer', {}, fmtT(total));
       const counter = h('div.counter', {}, h('span.k', {}, 'Shots'), h('span.v', {}, fresh ? '0' : String(frames.length)));
       scene = h('div.darkroom', {}, h('div.lamp'), h('div.bench'),
         h('div.loadcan', {}, canImg(s, 'can-img')), Object.assign(h('div.tank'), { innerHTML: TANK }), timer, counter);
-      note = h('p.sub.dnote', {}, `${frames.length} exposures on ${s.brand} ${s.name}${roll.push ? `, to be ${fmtPush(roll.push).toLowerCase()}` : ''}.`);
+      chips = steps.map(([n, m]) => h('div.pstep', { title: `${n}, about ${Math.round(m * 10) / 10} min`, style: { flexGrow: m } }, h('span', {}, n)));
+      note = h('p.sub.dnote', {}, `${frames.length} exposures on ${s.brand} ${s.name}, ${s.process === 'X-Pro' ? 'slide film cross-processed in C-41' : s.process}${roll.push ? `, ${fmtPush(roll.push).toLowerCase()}` : ''}.`);
       btn = h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: run }, 'Develop');
-      root.append(h('div.pageform.devform', {}, h('h1', {}, `${roll.name} is in the canister`), scene, note, btn));
+      root.append(h('div.pageform.devform', {}, h('h1', {}, `${roll.name} is in the canister`), scene, h('div.psteps', {}, ...chips), note, btn));
       // the roll just came off the card: count the shots onto the canister
       if (fresh && !REDUCED) {
         scene.classList.add('loading');
         const v = counter.querySelector('.v');
-        let n = 0; const step = Math.max(1, Math.ceil(frames.length / 24));
-        const t = setInterval(() => { n = Math.min(frames.length, n + step); v.textContent = String(n); replay(v, 'tick'); sfx('click'); if (n >= frames.length) { clearInterval(t); input.rumble(0.2, 0, 40); } }, 60);
-      } else counter.querySelector('.v').textContent = String(frames.length);
+        let n = 0; const st = Math.max(1, Math.ceil(frames.length / 24));
+        const t = setInterval(() => { n = Math.min(frames.length, n + st); v.textContent = String(n); replay(v, 'tick'); sfx('click'); if (n >= frames.length) { clearInterval(t); input.rumble(0.2, 0, 40); } }, 60);
+      }
     },
-    hints: () => [['a', running ? 'Skip' : 'Develop'], ['b', 'Home']],
+    hints: () => [['a', running ? 'Skip the show' : 'Develop'], ['b', 'Home']],
     back: () => { if (!running) go(Home()); },
   };
 }

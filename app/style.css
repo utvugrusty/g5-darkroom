@@ -336,7 +336,16 @@ button:active, .pressed { transform: scale(0.96) !important; }
 .darkroom .counter { position: absolute; left: 22px; top: 22px; display: flex; gap: 8px; align-items: baseline; padding: 6px 12px; border-radius: 8px; background: #000000a6; color: #ff9a85; font-size: 13px; }
 .darkroom .counter .v { font: 700 22px ui-monospace, Menlo, monospace; display: inline-block; }
 .darkroom .counter .v.tick { animation: tick .12s; }
-.darkroom::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p, 0) * 100%); background: #ff6a4d; transition: width .3s; }
 .dnote { min-height: 1.4em; }
 .frames.s.hang { animation: hang .7s var(--spring) both; transform-origin: 50% 0; }
 @keyframes hang { 0% { opacity: 0; transform: translateY(-40px) rotate(var(--tilt, 1deg)); } 60% { opacity: 1; transform: translateY(4px) rotate(calc(var(--tilt, 1deg) * -0.5)); } 100% { transform: none; } }
+
+.psteps { display: flex; gap: 3px; margin: 0 0 4px; }
+.pstep { position: relative; min-width: 0; height: 30px; border-radius: 6px; background: #241210; overflow: hidden; display: flex; align-items: center; padding: 0 7px; }
+.pstep::before { content: ''; position: absolute; inset: 0; width: calc(var(--f, 0) * 100%); background: #5c231b; transition: width .1s linear; }
+.pstep.done::before { background: #4a1d16; }
+.pstep.now::before { background: #a8331f; }
+.pstep span { position: relative; font-size: 11px; color: #b59a92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pstep.now span { color: #fff; font-weight: 600; }
+.pstep.done span { color: #8a6a62; }
+.pstep.done span::before { content: '\2713  '; }
