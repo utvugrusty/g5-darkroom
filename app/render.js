@@ -39,6 +39,7 @@ export function stamp(canvas, when) {
   let x = canvas.width - width - H * 1.6;
   const y = canvas.height - H * 2.2;
   g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);   // shape() leaves the canvas turned and shifted; draw from the corner
   g.fillStyle = '#ff9a2e';
   g.shadowColor = 'rgba(255,110,20,0.85)';
   g.shadowBlur = H * 0.35;
