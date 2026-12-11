@@ -1,0 +1,21 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const call = (name) => (...a) => ipcRenderer.invoke(name, ...a);
+contextBridge.exposeInMainWorld('g5', {
+  info: call('info'),
+  getSettings: call('settings:get'),
+  setSettings: call('settings:set'),
+  readFile: call('readFile'),
+  writeFile: call('writeFile'),
+  cards: call('cards'),
+  pickFolder: call('pickFolder'),
+  rolls: call('rolls'),
+  saveRoll: call('roll:save'),
+  rollPath: call('roll:path'),
+  newRoll: call('roll:new'),
+  open: call('open'),
+  openExternal: call('openExternal'),
+  checkUpdate: call('update:check'),
+  quit: call('quit'),
+  onProgress: (fn) => { const h = (e, p) => fn(p); ipcRenderer.on('progress', h); return () => ipcRenderer.off('progress', h); },
+});

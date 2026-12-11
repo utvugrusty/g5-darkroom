@@ -1,0 +1,30 @@
+name: Build
+
+# Every push builds the apps and keeps them as downloads on the run's page for 30 days.
+# A version tag (v0.1.0, v0.2.0, ...) also puts them on a GitHub Release, which the app's
+# "Check for updates" looks at.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build the Mac app (Apple silicon and Intel in one)
+        run: npm run dist:mac
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - uses: actions/upload-artifact@v4
+        with: { name: G5-Darkroom-mac, path: dist/*.zip, retention-days: 30 }
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with: { files: dist/*.zip, generate_release_notes: true }
