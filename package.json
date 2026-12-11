@@ -1,9 +1,9 @@
 {
   "name": "g5-darkroom",
-  "productName": "G5 Darkroom",
-  "version": "0.3.0",
-  "description": "Film simulation darkroom for RAW photos, built on M-Film's film stocks. Grain Lab and LarpLab.",
-  "author": "Will Baptist (Media.G5)",
+  "productName": "Larproom",
+  "version": "0.4.0",
+  "description": "Film simulation darkroom for RAW photos, built on M-Film's film stocks. Edit with film, or shoot blind.",
+  "author": "Will Baptist",
   "license": "GPL-2.0-only",
   "main": "main.js",
   "scripts": {
@@ -20,8 +20,8 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "appId": "com.mediag5.darkroom",
-    "productName": "G5 Darkroom",
+    "appId": "app.larproom",
+    "productName": "Larproom",
     "files": ["main.js", "preload.js", "app/**", "node_modules/libraw-wasm/dist/**", "package.json", "LICENSE", "CREDITS.md"],
     "asar": true,
     "mac": {
@@ -30,10 +30,10 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "artifactName": "G5-Darkroom-${version}-mac.${ext}"
+      "artifactName": "Larproom-${version}-mac.${ext}"
     },
-    "win": { "target": "portable", "artifactName": "G5-Darkroom-${version}-windows.${ext}" },
-    "portable": { "artifactName": "G5-Darkroom-${version}-windows-portable.exe" },
-    "linux": { "target": "AppImage", "category": "Graphics", "artifactName": "G5-Darkroom-${version}-steamdeck.${ext}" }
+    "win": { "target": "portable", "artifactName": "Larproom-${version}-windows.${ext}" },
+    "portable": { "artifactName": "Larproom-${version}-windows-portable.exe" },
+    "linux": { "target": "AppImage", "category": "Graphics", "artifactName": "Larproom-${version}-steamdeck.${ext}" }
   }
 }

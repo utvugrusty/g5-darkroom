@@ -1,5 +1,5 @@
 // What a developed frame becomes on its way out: turned, cropped, dated, and put on
-// paper or on G5's own film strip.
+// paper or on our own film strip.
 
 export const CROPS = { orig: null, '3:2': 3 / 2, '4:5': 5 / 4, '1:1': 1, '9:16': 16 / 9 };
 
@@ -75,7 +75,7 @@ export function whitePrint(src) {
   return c;
 }
 
-// ---- G5 film strip. Sizes are in millimetres of 35mm film; the frame is 36 x 24.
+// ---- Film strip. Sizes are in millimetres of 35mm film; the frame is 36 x 24.
 const MM = { film: 35, frame: 24, gap: 2, holeAlong: 2.0, holeAcross: 2.8, pitch: 4.75, holeEdge: 1.1 };
 export const frameNo = (i) => (i % 36) + 1;
 
@@ -95,25 +95,30 @@ export function strip(frames, stock, cellH, opts = {}) {
   const rnd = rng(frames.length ? frames[0].index * 7919 + 13 : 1);
   const soft = Math.max(0.4, u * 0.035);
   let drift = 0;
+  // the holes go on their own layer, softened once together (a blur per hole is very slow on big strips)
+  const hl = opts.hole ? null : new OffscreenCanvas(W, H), hg = hl && hl.getContext('2d');
   for (let x = pitch * 0.35; x < W - ha; x += pitch) {
     drift = drift * 0.7 + (rnd() - 0.5) * u * 0.06;            // the perforator wanders a hair
     for (const y0 of [e, H - e - hx]) {
       const w = ha * (1 + (rnd() - 0.5) * 0.05), h = hx * (1 + (rnd() - 0.5) * 0.04);
       const hxp = x + drift + (rnd() - 0.5) * u * 0.05, hy = y0 + (rnd() - 0.5) * u * 0.06;
+      if (opts.hole) {                                          // on a sheet: the holes are holes, the paper shows through
+        g.save(); g.globalCompositeOperation = 'destination-out';
+        g.fill(roughRect(hxp, hy, w, h, u * (0.3 + rnd() * 0.15), u * 0.014, rnd)); g.restore();
+        continue;
+      }
       const l = 222 + rnd() * 14;
-      const grad = g.createLinearGradient(hxp, hy, hxp + w, hy + h);
+      const grad = hg.createLinearGradient(hxp, hy, hxp + w, hy + h);
       grad.addColorStop(0, `rgb(${l},${l - 6},${l - 18})`); grad.addColorStop(1, `rgb(${l - 10},${l - 15},${l - 26})`);
-      g.save();
-      g.filter = `blur(${soft.toFixed(2)}px)`;
-      g.fillStyle = grad;
-      g.fill(roughRect(hxp, hy, w, h, u * (0.3 + rnd() * 0.15), u * 0.014, rnd));
-      g.restore();
+      hg.fillStyle = grad;
+      hg.fill(roughRect(hxp, hy, w, h, u * (0.3 + rnd() * 0.15), u * 0.014, rnd));
       if (rnd() < 0.18) {                                       // a speck of dust in the hole
-        g.fillStyle = `rgba(30,26,22,${0.35 + rnd() * 0.4})`;
-        g.beginPath(); g.ellipse(hxp + w * (0.2 + rnd() * 0.6), hy + h * (0.2 + rnd() * 0.6), u * (0.04 + rnd() * 0.08), u * (0.03 + rnd() * 0.05), rnd() * 3, 0, 7); g.fill();
+        hg.fillStyle = `rgba(30,26,22,${0.35 + rnd() * 0.4})`;
+        hg.beginPath(); hg.ellipse(hxp + w * (0.2 + rnd() * 0.6), hy + h * (0.2 + rnd() * 0.6), u * (0.04 + rnd() * 0.08), u * (0.03 + rnd() * 0.05), rnd() * 3, 0, 7); hg.fill();
       }
     }
   }
+  if (hl) { g.save(); g.filter = `blur(${soft.toFixed(2)}px)`; g.drawImage(hl, 0, 0); g.restore(); }
   // tall frames lie on their side, the way they sit on a real negative
   const pics = frames.map((f) => (f.canvas.height > f.canvas.width ? shape(f.canvas, -90) : f.canvas));
   const fit = (c) => { const s = Math.min(cellW / c.width, cellH / c.height); return [Math.round(c.width * s), Math.round(c.height * s)]; };
@@ -196,37 +201,84 @@ export function stripFrame(canvas, index, stock, opts) {
   return strip([{ canvas, index }], stock, cellH, opts);
 }
 
-// ---- contact sheet: strips of six on white paper, 36 frames a sheet
-export function contactSheets(frames, stock, roll) {
-  const PAPER_W = 4200, margin = 180, cols = 6, rows = 6;
+// ---- contact sheet: six strips of six on off-white paper, edge to edge, 36 frames a sheet.
+// Made big enough to zoom into any frame (about 1,900 px on its long side), plus a small copy to share.
+const PAPER = '#f6f4ef';
+function when(t) { if (!t) return null; const n = +t; return new Date(n < 1e12 ? n * 1000 : n); }
+function dateRange(frames) {
+  const ds = frames.map((f) => when(f.taken || f.time)).filter((d) => d && !isNaN(d)).sort((a, b) => a - b);
+  if (!ds.length) return '';
+  const a = ds[0], b = ds[ds.length - 1];
+  const md = (d) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (a.toDateString() === b.toDateString()) return a.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (a.getFullYear() !== b.getFullYear()) return `${a.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} – ${b.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  if (a.getMonth() === b.getMonth()) return `${md(a)} – ${b.getDate()}, ${b.getFullYear()}`;
+  return `${md(a)} – ${md(b)}, ${b.getFullYear()}`;
+}
+const STOPS = ['', 'one stop', 'two stops', 'three stops'];
+export function pushLine(p) {
+  if (!p) return '';
+  const n = Math.abs(p);
+  return `${p > 0 ? 'Pushed' : 'Pulled'} ${STOPS[n] || n + ' stops'} (${p > 0 ? '+' : '−'}${n})`;
+}
+// count: frames on the roll; load(i) gives frame i's canvas; info: the roll's frames (for dates)
+export async function contactSheets(count, load, stock, roll, info = [], small = 4200) {
+  const PAPER_W = 13000, margin = 640, cols = 6, rows = 6;
   const inner = PAPER_W - margin * 2;
-  const cellH = Math.floor(inner / (cols * 1.5 + (cols + 1) * (MM.gap / MM.frame)));
-  const sheets = [];
-  for (let s = 0; s * 36 < frames.length; s++) {
-    const page = frames.slice(s * 36, s * 36 + 36);
-    const stripH = Math.round(MM.film * cellH / MM.frame);
-    const head = 220, space = 70;
-    const H = margin + head + rows * stripH + (rows - 1) * space + margin;
+  const cellH = Math.floor(inner / (cols * 1.5 + (cols + 1) * (MM.gap / MM.frame)) * 0.97);
+  const stripH = Math.round(MM.film * cellH / MM.frame);
+  const head = 560, space = Math.round(stripH * 0.13), foot = 380;
+  const H = margin + head + rows * stripH + (rows - 1) * space + foot;
+  const pages = Math.ceil(count / 36);
+  const title = `${stock.brand} ${stock.name}`.trim();
+  const out = [];
+  for (let s = 0; s < pages; s++) {
     const c = new OffscreenCanvas(PAPER_W, H);
     const g = c.getContext('2d');
-    g.fillStyle = '#f6f4ef'; g.fillRect(0, 0, PAPER_W, H);
-    g.fillStyle = '#1a1816';
-    g.font = '600 64px ui-sans-serif, system-ui, sans-serif';
+    g.fillStyle = PAPER; g.fillRect(0, 0, PAPER_W, H);
+    // header: the film and when it was shot, then how it was pushed and which sheet
+    const range = dateRange(info.slice(s * 36, s * 36 + 36));
     g.textBaseline = 'alphabetic';
-    const pushTxt = roll.push ? ` · ${roll.push > 0 ? '+' : ''}${roll.push} ${roll.push > 0 ? 'push' : 'pull'}` : '';
-    g.fillText(`G5 LarpLab · ${roll.name} · ${stock.brand} ${stock.name}${pushTxt}`, margin, margin + 70);
-    g.font = '400 44px ui-sans-serif, system-ui, sans-serif';
+    g.fillStyle = '#1a1816';
+    g.font = '600 150px Inter, ui-sans-serif, system-ui, sans-serif';
+    g.fillText(range ? `${title} · ${range}` : title, margin, margin + 120);
     g.fillStyle = '#5a554e';
-    const sheetTxt = frames.length > 36 ? ` · sheet ${s + 1} of ${Math.ceil(frames.length / 36)}` : '';
-    g.fillText(`${new Date(roll.developedAt || Date.now()).toLocaleDateString()}${sheetTxt}`, margin, margin + 140);
-    for (let r = 0; r * cols < page.length; r++) {
-      const row = page.slice(r * cols, r * cols + cols);
-      const st = strip(row, stock, cellH, { push: roll.push });
-      g.drawImage(st, margin, margin + head + r * (stripH + space));
+    g.font = '400 104px Inter, ui-sans-serif, system-ui, sans-serif';
+    g.fillText([pushLine(roll.push), `Sheet ${s + 1} of ${pages}`].filter(Boolean).join(' · '), margin, margin + 290);
+    // the strips, each laid down by hand: a little off square, a little off line
+    const rnd = rng(((roll.name || '').length + 1) * 7907 + s * 131);
+    for (let r = 0; r < rows && s * 36 + r * cols < count; r++) {
+      const row = [];
+      for (let k = 0; k < cols; k++) {
+        const i = s * 36 + r * cols + k;
+        if (i >= count) break;
+        const src = await load(i);
+        const sc = Math.min(1, (cellH * 1.5) / Math.max(src.width, src.height));  // no bigger than the window needs
+        let cv = src;
+        if (sc < 1) { cv = new OffscreenCanvas(Math.round(src.width * sc), Math.round(src.height * sc)); const gg = cv.getContext('2d'); gg.imageSmoothingQuality = 'high'; gg.drawImage(src, 0, 0, cv.width, cv.height); }
+        row.push({ canvas: cv, index: i });
+      }
+      const st = strip(row, stock, cellH, { push: roll.push, hole: true });
+      const y = margin + head + r * (stripH + space);
+      const ang = (rnd() - 0.5) * 0.012, dx = (rnd() - 0.5) * cellH * 0.12, dy = (rnd() - 0.5) * space * 0.35;
+      g.save();
+      g.translate(margin + dx + st.width / 2, y + dy + st.height / 2); g.rotate(ang);
+      g.shadowColor = 'rgba(40,30,20,0.16)'; g.shadowBlur = 22; g.shadowOffsetY = 8;
+      g.drawImage(st, -st.width / 2, -st.height / 2);
+      g.restore();
     }
-    sheets.push(c);
+    g.fillStyle = '#8f887d';
+    g.font = '400 64px Inter, ui-sans-serif, system-ui, sans-serif';
+    g.textAlign = 'right';
+    g.fillText('Developed in Larproom', PAPER_W - margin * 0.6, H - margin * 0.45);
+    g.textAlign = 'left';
+    // and the small copy for sharing
+    const k = small / PAPER_W;
+    const sm = new OffscreenCanvas(small, Math.round(H * k));
+    const sg = sm.getContext('2d'); sg.imageSmoothingQuality = 'high'; sg.drawImage(c, 0, 0, sm.width, sm.height);
+    out.push({ big: c, small: sm });
   }
-  return sheets;
+  return out;
 }
 
 // the whole finish for one frame: turn, crop, date, border

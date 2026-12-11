@@ -14,7 +14,7 @@ let queue = Promise.resolve();
 function serial(fn) { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; }
 
 async function openRaw(file, settings) {
-  const bytes = await g5.readFile(file);
+  const bytes = await api.readFile(file);
   const raw = new LibRaw();
   try {
     await raw.open(bytes, settings);

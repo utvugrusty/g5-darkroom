@@ -1,4 +1,4 @@
-// G5's own film canister: flat and simple. A solid body in the stock's own colour (sampled from its
+// Larproom's own film canister: flat and simple. A solid body in the stock's own colour (sampled from its
 // look, so warm films come out warm and cool films cool), a label with the name and speed, plain caps.
 
 const cache = new Map();

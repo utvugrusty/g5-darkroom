@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const call = (name) => (...a) => ipcRenderer.invoke(name, ...a);
-contextBridge.exposeInMainWorld('g5', {
+contextBridge.exposeInMainWorld('api', {
   info: call('info'),
   getSettings: call('settings:get'),
   setSettings: call('settings:set'),
@@ -20,5 +20,6 @@ contextBridge.exposeInMainWorld('g5', {
   downloadUpdate: call('update:download'),
   installUpdate: call('update:install'),
   quit: call('quit'),
+  onMenu: (fn) => ipcRenderer.on('menu', (e, id) => fn(id)),
   onProgress: (fn) => { const h = (e, p) => fn(p); ipcRenderer.on('progress', h); return () => ipcRenderer.off('progress', h); },
 });

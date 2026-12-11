@@ -1,5 +1,5 @@
-// G5 Darkroom: the app's window, its files, and the cards it reads from.
-const { app, BrowserWindow, protocol, ipcMain, dialog, shell, net, screen } = require('electron');
+// Larproom: the app's window, its files, and the cards it reads from.
+const { app, BrowserWindow, Menu, protocol, ipcMain, dialog, shell, net, screen } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -7,7 +7,8 @@ const os = require('os');
 const { spawn, execFile } = require('child_process');
 
 const RAW_EXT = new Set(['.nef', '.nrw', '.arw', '.srf', '.sr2', '.cr2', '.cr3', '.crw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw', '.3fr', '.iiq', '.erf', '.kdc', '.mrw', '.x3f']);
-const REPO = 'utvugrusty/g5-darkroom';
+// the repo is being renamed; ask the new name first, the old one after (GitHub forwards it)
+const REPOS = ['utvugrusty/larproom', 'utvugrusty/g5-darkroom'];
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
@@ -30,17 +31,29 @@ function portableBase() {
 function writable(dir) {
   try {
     fs.mkdirSync(dir, { recursive: true });
-    const t = path.join(dir, '.g5-write-test');
+    const t = path.join(dir, '.write-test');
     fs.writeFileSync(t, '');
     fs.unlinkSync(t);
     return true;
   } catch { return false; }
 }
 let HOME, DATA, ROLLS, portable = true;
+// the app used to be called G5 Darkroom: carry its things over once
+function carryOver() {
+  if (process.platform !== 'darwin' || !app.isPackaged) return;
+  const exe = app.getPath('exe'), i = exe.indexOf('.app/');
+  if (i < 0 || exe.includes('/AppTranslocation/')) return;
+  const bundle = exe.slice(0, i + 4);
+  if (path.basename(bundle) !== 'G5 Darkroom.app') return;
+  const next = path.join(path.dirname(bundle), 'Larproom.app');
+  try { if (!fs.existsSync(next)) fs.renameSync(bundle, next); } catch {}   // takes effect from the next launch
+}
 function setupDirs() {
   let base = portableBase();
   if (!base || !writable(path.join(base, 'data'))) {
     base = app.getPath('userData');
+    const old = path.join(app.getPath('appData'), 'G5 Darkroom');
+    try { if (!fs.existsSync(base) && fs.existsSync(old)) fs.renameSync(old, base); } catch {}
     portable = false;
   }
   HOME = base;
@@ -146,11 +159,11 @@ function updateTarget() {
 const updDir = () => path.join(DATA, 'update');
 let staged = null;     // path of the new app, ready to swap in
 async function downloadUpdate(asset, progress) {
-  if (!/^https:\/\/github\.com\/utvugrusty\/g5-darkroom\/releases\/download\//.test(asset.url)) throw new Error('That download isn\'t from G5 Darkroom\'s releases.');
+  if (!/^https:\/\/github\.com\/utvugrusty\/(larproom|g5-darkroom)\/releases\/download\//.test(asset.url)) throw new Error('That download isn\'t from Larproom\'s releases.');
   await fsp.rm(updDir(), { recursive: true, force: true });
   await fsp.mkdir(updDir(), { recursive: true });
   const file = path.join(updDir(), path.basename(asset.name));
-  const r = await net.fetch(asset.url, { headers: { 'User-Agent': 'G5-Darkroom' } });
+  const r = await net.fetch(asset.url, { headers: { 'User-Agent': 'Larproom' } });
   if (!r.ok) throw new Error(`Download failed (${r.status})`);
   const total = +r.headers.get('content-length') || asset.size || 0;
   const out = fs.createWriteStream(file);
@@ -203,8 +216,11 @@ function installUpdate() {
     const q = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
     const sh = path.join(updDir(), 'install.sh');
     const swap = process.platform === 'darwin'
-      ? [`rm -rf ${q(target + '.old')}`, `mv ${q(target)} ${q(target + '.old')} && mv ${q(staged)} ${q(target)} || mv ${q(target + '.old')} ${q(target)}`,
-         `rm -rf ${q(target + '.old')}`, `xattr -dr com.apple.quarantine ${q(target)} 2>/dev/null`, `open ${q(target)}`]
+      ? (() => {
+          const dest = path.join(path.dirname(target), path.basename(staged));   // the new app keeps its own name
+          return [`rm -rf ${q(target + '.old')}`, `mv ${q(target)} ${q(target + '.old')} && mv ${q(staged)} ${q(dest)} || mv ${q(target + '.old')} ${q(target)}`,
+            `rm -rf ${q(target + '.old')}`, `xattr -dr com.apple.quarantine ${q(dest)} 2>/dev/null`, `open ${q(dest)}`];
+        })()
       : [`cp -f ${q(staged)} ${q(target + '.new')} && chmod +x ${q(target + '.new')} && mv -f ${q(target + '.new')} ${q(target)}`, `nohup ${q(target)} >/dev/null 2>&1 &`];
     fs.writeFileSync(sh, ['#!/bin/sh', `exec >${q(log)} 2>&1`, `while kill -0 ${pid} 2>/dev/null; do sleep 0.5; done`, ...swap, ''].join('\n'), { mode: 0o755 });
     child = spawn('/bin/sh', [sh], { detached: true, stdio: 'ignore' });
@@ -214,15 +230,52 @@ function installUpdate() {
   return true;
 }
 
+// the menu bar: every shortcut has a place you can find it
+function menuBar(win) {
+  const send = (id) => () => win.webContents.send('menu', id);
+  const mac = process.platform === 'darwin';
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{ label: 'Larproom', submenu: [
+      { label: 'About Larproom', click: send('credits') },
+      { label: 'Check for Updates…', click: send('updates') },
+      { type: 'separator' },
+      { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') },
+      { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+    ] }] : []),
+    { label: 'File', submenu: [
+      { label: 'Edit with Film…', accelerator: 'CmdOrCtrl+N', click: send('new-edit') },
+      { label: 'Shoot Blind…', accelerator: 'CmdOrCtrl+Shift+N', click: send('new-blind') },
+      { type: 'separator' },
+      { label: 'Develop / Print Roll…', accelerator: 'CmdOrCtrl+E', click: send('export') },
+      { label: 'Delete Roll…', accelerator: 'CmdOrCtrl+Backspace', click: send('delete') },
+      { type: 'separator' },
+      { label: 'Show Rolls Folder', accelerator: 'CmdOrCtrl+Shift+R', click: send('rolls-folder') },
+      { label: 'Home', accelerator: 'CmdOrCtrl+Shift+H', click: send('home') },
+      ...(mac ? [] : [{ type: 'separator' }, { label: 'Settings…', accelerator: 'Ctrl+,', click: send('settings') }, { role: 'quit' }]),
+    ] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: 'View', submenu: [
+      { label: 'Film Fridge', accelerator: 'CmdOrCtrl+F', click: send('fridge') },
+      { label: 'Whole Roll', accelerator: 'CmdOrCtrl+G', click: send('roll') },
+      { type: 'separator' }, { role: 'togglefullscreen' },
+    ] },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: [
+      { label: 'Controls', click: send('controls') },
+      { label: 'Larproom on GitHub', click: () => shell.openExternal('https://github.com/utvugrusty/larproom') },
+    ] },
+  ]));
+}
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
     width: Math.min(1280, width), height: Math.min(800, height), minWidth: 960, minHeight: 600,
-    backgroundColor: '#0b0a09', title: 'G5 Darkroom', autoHideMenuBar: true,
+    backgroundColor: '#0b0a09', title: 'Larproom', autoHideMenuBar: true,
     fullscreen: !!process.env.SteamDeck || (process.platform === 'linux' && width <= 1280 && height <= 800),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
-  win.loadURL('app://g5/app/index.html');
+  menuBar(win);
+  win.loadURL('app://larproom/app/index.html');
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
     if (input.type === 'keyDown' && input.key === 'F12' ) win.webContents.toggleDevTools();
@@ -235,11 +288,12 @@ const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 't
 
 app.whenReady().then(() => {
   setupDirs();
+  carryOver();
   const root = app.getAppPath();
   protocol.handle('app', async (req) => {
     const u = new URL(req.url);
     let file;
-    if (u.host === 'g5') file = path.join(root, decodeURIComponent(u.pathname));
+    if (u.host === 'larproom') file = path.join(root, decodeURIComponent(u.pathname));
     else return new Response('', { status: 404 });
     if (!file.startsWith(root)) return new Response('', { status: 403 });
     try {
@@ -317,7 +371,11 @@ app.whenReady().then(() => {
   ipcMain.handle('open', (e, p) => shell.openPath(p));
   ipcMain.handle('openExternal', (e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
   ipcMain.handle('update:check', async () => {
-    const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'G5-Darkroom', Accept: 'application/vnd.github+json' } });
+    let r;
+    for (const repo of REPOS) {
+      r = await net.fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { 'User-Agent': 'Larproom', Accept: 'application/vnd.github+json' } });
+      if (r.status !== 404) break;
+    }
     if (r.status === 404) return { latest: null, current: app.getVersion() };   // nothing released yet
     if (!r.ok) throw new Error(`GitHub said ${r.status}`);
     const j = await r.json();

@@ -1,16 +1,16 @@
-# G5 Darkroom
+# Larproom
 
 Film simulation for RAW photos, built on [M-Film](https://github.com/HNGSeries/mfilm-canon-film-simulation)'s 68 film stocks.
 
-- **Grain Lab**: bring in a roll, try stocks, set exposure, push/pull and halation, then develop the roll.
-- **LarpLab**: load a film, import blind, and see the roll only once it's developed, on G5 film strips and contact sheets.
+- **Edit with film**: bring in a roll, try films on it, set exposure, push/pull and halation, then develop the roll.
+- **Shoot blind**: load a film, import without looking, and see the roll only once it's developed, on film strips and contact sheets.
 
 Works with a controller (Steam Deck), touch, or keyboard and mouse.
 
 ## Getting the Mac app
 
-1. Open the latest [release](https://github.com/utvugrusty/g5-darkroom/releases) (or the latest run under **Actions**) and download `G5-Darkroom-…-mac.zip`.
-2. Unzip it and put **G5 Darkroom.app** where you want it to live: a folder on your Mac, or a flash drive.
+1. Open the latest [release](https://github.com/utvugrusty/larproom/releases) (or the latest run under **Actions**) and download `Larproom-…-mac.zip`.
+2. Unzip it and put **Larproom.app** where you want it to live: a folder on your Mac, or a flash drive.
    The app keeps its `Rolls` and `data` folders right next to itself.
 3. The first time, **right-click the app → Open → Open**. The app isn't signed with an Apple
    developer account, so macOS asks once.

@@ -1,8 +1,8 @@
-// G5 Darkroom's screens: Home, Grain Lab, LarpLab, and the sheets that open over them.
+// Larproom's screens: Home, Edit with film, Shoot blind, and the sheets that open over them.
 import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
-import { canImg } from './icons.js';
+import { canImg, lookOf, LOOKS } from './icons.js';
 
 // ---------- little helpers
 function h(tag, attrs = {}, ...kids) {
@@ -31,7 +31,13 @@ const dayText = (t) => new Date(t).toLocaleDateString(undefined, { weekday: 'sho
 // ---------- app state
 let INFO, SETTINGS, STOCKS, SEP = '/';
 const byKey = (k) => STOCKS.find((s) => s.key === k) || STOCKS[0];
-function saveSettings() { g5.setSettings(SETTINGS); }
+function saveSettings() { api.setSettings(SETTINGS); }
+const isPinned = (k) => (SETTINGS.pinned || []).includes(k);
+function togglePin(k) {
+  const p = new Set(SETTINGS.pinned || []); p.has(k) ? p.delete(k) : p.add(k);
+  SETTINGS.pinned = STOCKS.map((s) => s.key).filter((x) => p.has(x)); saveSettings();
+  toast(p.has(k) ? `${byKey(k).name} is pinned.` : `${byKey(k).name} is unpinned.`, 1600);
+}
 function framePath(dir, f) { return /^([a-zA-Z]:[\\/]|\/)/.test(f.file) ? f.file : dir + SEP + f.file.split('/').join(SEP); }
 
 // ---------- motion
@@ -61,7 +67,7 @@ function go(scr) {
   focusFirst(screenEl);
 }
 function setTop(crumbs) {
-  top.replaceChildren(h('span.brand', {}, 'G5 ', h('b', {}, 'Darkroom')), ...crumbs.map((c) => h('span.crumb', {}, '/ ' + c)), h('span.sp'),
+  top.replaceChildren(h('span.brand', {}, 'Larproom'), ...crumbs.map((c) => h('span.crumb', {}, '/ ' + c)), h('span.sp'),
     h('span.tag', {}, INFO.portable ? 'Portable' : 'Data in your user folder'));
 }
 function openOverlay(ov) {
@@ -90,11 +96,16 @@ function focusFirst(root) {
   const el = root.querySelector('[data-nav].want') || root.querySelector('[data-nav]');
   setFocus(el);
 }
-function setFocus(el) {
+function setFocus(el, quiet) {
   const root = activeRoot();
-  root.querySelectorAll('[data-nav].focus').forEach((e) => e.classList.remove('focus'));
-  if (el) { el.classList.add('focus'); el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' }); }
+  root.querySelectorAll('[data-nav].focus').forEach((e) => { if (e !== el) e.classList.remove('focus'); });
+  if (el) { el.classList.add('focus'); if (!quiet) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' }); }
 }
+addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = e.target.closest && e.target.closest('[data-nav]');
+  if (el && activeRoot().contains(el) && !el.classList.contains('focus')) setFocus(el, true);
+});
 function navMove(dir) {
   const root = activeRoot();
   const all = [...root.querySelectorAll('[data-nav]')].filter((e) => e.offsetParent !== null);
@@ -123,7 +134,14 @@ function navMove(dir) {
 function navPress() { const f = activeRoot().querySelector('[data-nav].focus'); if (f) { pressFx(f); input.rumble(0.25, 0, 35); f.click(); } }
 
 // one place every input arrives
-input.onAction((a, v) => {
+input.onAction((a, v) => route(a, v));
+function route(a, v) {
+  if (a === 'del') {           // Delete deletes where something can be deleted, and is Back everywhere else
+    const ov = stack[stack.length - 1];
+    const took = ov ? ov.actions && ov.actions('del') !== false : current && current.actions && current.actions('del') !== false;
+    if (took) return;
+    a = 'b';
+  }
   if (a !== 'adjust' && a !== 'pan' && !(a === 'wheel' && v && v.phase === 'aim')) flashHint(a);
   const ov = stack[stack.length - 1];
   if (ov) {
@@ -137,8 +155,8 @@ input.onAction((a, v) => {
   if (['up', 'down', 'left', 'right'].includes(a)) return navMove(a);
   if (a === 'a') return navPress();
   if (a === 'b' && current.back) return current.back();
-});
-input.onKind(() => paintHints());
+}
+input.onKind((k) => { document.body.classList.toggle('touch', k === 'touch'); paintHints(); });
 
 // hints along the bottom; tap one to do it
 function paintHints() {
@@ -163,41 +181,101 @@ function paintHints() {
 let dispatch;
 function fireAct(a, v) { dispatch(a, v); }
 
-// ---------- HOME
+// ---------- HOME: a light table for Edit with film, a safelit room for Shoot blind
+const coverCache = new Map();
+async function cover(dir, roll) {
+  const key = `${dir}|${roll.saved || roll.developedAt || ''}`;
+  if (coverCache.has(key)) return coverCache.get(key);
+  const tries = roll.mode === 'larp' ? (roll.developed ? [`${dir}${SEP}.scans${SEP}0001.jpg`] : []) : [`${dir}${SEP}.cover.jpg`];
+  let url = null;
+  for (const p of tries) { try { url = URL.createObjectURL(new Blob([await api.readFile(p)], { type: 'image/jpeg' })); break; } catch {} }
+  coverCache.set(key, url);
+  return url;
+}
+async function scanUrls(dir, n) {
+  const out = [];
+  for (let i = 1; i <= n; i++) { try { out.push(URL.createObjectURL(new Blob([await api.readFile(`${dir}${SEP}.scans${SEP}${String(i).padStart(4, '0')}.jpg`)], { type: 'image/jpeg' }))); } catch { break; } }
+  return out;
+}
+const PRINTS = [   // stand-ins until there's a roll to show
+  'linear-gradient(180deg,#e9b77a 0%,#d98c52 45%,#6f7a45 46%,#4e5a30 100%)',
+  'radial-gradient(40% 30% at 50% 38%,#d9a07a 0%,#b97e5c 60%,transparent 62%),linear-gradient(180deg,#8fb4d8 0%,#c9dcea 60%,#6b8a4a 61%)',
+  'linear-gradient(180deg,#2f6fc8 0%,#9fcaf0 48%,#2f5a33 49%,#5f9a3a 100%)',
+  'linear-gradient(180deg,#0b1222 0%,#1b2236 70%,#e2464688 71%,#141417 100%)',
+];
+const SPOTS = [['5%', '9%', -6, 40], ['47%', '4%', 4, 30], ['14%', '50%', 2, 41], ['55%', '52%', -3, 34]];
+const TANK = `<svg viewBox="0 0 150 190" aria-hidden="true"><rect x="18" y="0" width="114" height="34" rx="8" fill="#2a1512"/><rect x="58" y="-4" width="34" height="12" rx="4" fill="#3a1e18"/><rect x="10" y="30" width="130" height="160" rx="14" fill="#1c0f0d"/><rect x="10" y="70" width="130" height="10" fill="#2c1714"/><rect x="10" y="150" width="130" height="10" fill="#2c1714"/></svg>`;
 function Home() {
   let rolls = [];
   return {
     title: [],
     mount(root) {
+      const table = h('div.scene.lighttable', {}, ...PRINTS.map((bg, i) => h('div.print', { style: { left: SPOTS[i][0], top: SPOTS[i][1], width: `${SPOTS[i][3]}%`, '--rot': `${SPOTS[i][2]}deg`, background: bg, animationDelay: `${i * 60}ms` } })),
+        h('div.loupe'));
+      const nowIn = h('div.nowin');
       const grain = h('button.mode.grain', { nav: true, class: 'mode grain want', onclick: () => go(Importer('grain')) },
-        h('div.big', {}, 'Editor'), h('h2', {}, 'Grain Lab'), h('p', {}, 'Bring in a roll, try film stocks on it, and fine-tune every frame before you develop.'));
+        table, nowIn,
+        h('div.cap', {}, h('div.kick', {}, 'See every frame as you go'), h('h2', {}, 'Edit with film'), h('p', {}, 'Bring in a roll, try films on it and fine-tune each frame before you print.')));
+      const shelf = h('div.loaded');
+      const tag = h('div.waiting');
       const larp = h('button.mode.larp', { nav: true, onclick: () => go(LarpLoad()) },
-        h('div.big', {}, 'Darkroom'), h('h2', {}, 'LarpLab'), h('p', {}, 'Load a film, shoot blind, and see the roll only once it is developed, on G5 film strips.'));
+        h('div.scene.safelight', {}, h('div.lamp'), h('div.bench'), shelf, Object.assign(h('div.tank'), { innerHTML: TANK }), tag),
+        h('div.cap', {}, h('div.kick', {}, 'No peeking until it’s developed'), h('h2', {}, 'Shoot blind'), h('p', {}, 'Load a film, import without looking and see the roll when it comes out of the tank.')));
       const recent = h('div.recent', {}, h('div.empty', {}, 'Loading rolls…'));
       root.append(h('div.home', {}, grain, larp, h('div.side', {},
-        h('h3', {}, 'Recent rolls'), recent,
+        h('h3', {}, 'Your rolls'), recent,
         h('div.row3', {},
           h('button.btn.small', { nav: true, onclick: () => openOverlay(SettingsSheet()) }, 'Settings'),
           h('button.btn.small', { nav: true, onclick: () => openOverlay(UpdateSheet()) }, 'Updates'),
           h('button.btn.small', { nav: true, onclick: () => openOverlay(CreditsSheet()) }, 'Credits')))));
       if (SETTINGS.updateWaiting) setTimeout(() => markUpdate(SETTINGS.updateWaiting), 0);
-      g5.rolls().then((r) => {
+      api.rolls().then(async (r) => {
         rolls = r;
-        recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }) => h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll) },
-          h('span.n', {}, roll.name), h(`span.t${roll.mode === 'larp' ? '.larp' : ''}`, {}, roll.mode === 'larp' ? 'LarpLab' : 'Grain Lab'),
-          h('span.m', {}, `${byKey(roll.stock).short} · ${roll.frames ? roll.frames.length : 0} frames · ${new Date(roll.created).toLocaleDateString()}`))) :
-          [h('div.empty', {}, 'No rolls yet. Pick a mode to bring one in.')]));
+        const items = (dir, roll) => [['Open', () => openRoll(dir, roll)], ['Show in folder', () => api.open(dir)], [`Delete ${roll.name}…`, () => deleteRoll(dir, roll, () => go(Home())), true]];
+        const thumbOf = (dir, roll) => {
+          const t = h('span.rthumb');
+          if (roll.mode === 'larp' && !roll.developed) t.append(canImg(byKey(roll.stock), 'can-img tiny'));
+          else if (roll.mode === 'larp') { t.classList.add('strip'); scanUrls(dir, 3).then((u) => t.append(...u.map((src) => h('img', { src, alt: '' })))); }
+          else { t.classList.add('cover'); cover(dir, roll).then((src) => { if (src) t.append(h('img', { src, alt: '' })); else t.append(canImg(byKey(roll.stock), 'can-img tiny')); }); }
+          return t;
+        };
+        recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }, n) => h('div.rollwrap', { style: { animationDelay: `${Math.min(n, 8) * 35}ms` } }, h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll), oncontextmenu: (e) => popAt(items(dir, roll), e) },
+          thumbOf(dir, roll),
+          h('span.n', {}, roll.name), h(`span.t${roll.mode === 'larp' ? '.larp' : ''}`, {}, roll.mode === 'larp' ? 'Shoot blind' : 'Edit'),
+          h('span.m', {}, `${byKey(roll.stock).short} · ${roll.frames ? roll.frames.length : 0} ${roll.mode === 'larp' && !roll.developed ? 'shots · waiting' : 'frames'}`)),
+          h('button.more', { title: 'More', 'aria-label': `More for ${roll.name}`, onclick: (e) => popAt(items(dir, roll), e) }, '⋯'))) :
+          [h('div.empty', {}, 'No rolls yet. Pick a side to bring one in.')]));
+        // the light table: your latest frames, where there are some
+        const edits = r.filter((x) => x.roll.mode !== 'larp' || x.roll.developed).slice(0, 4);
+        const urls = (await Promise.all(edits.map((x) => cover(x.dir, x.roll)))).filter(Boolean);
+        const prints = table.querySelectorAll('.print');
+        urls.forEach((u, i) => { prints[i].style.background = `#ddd center / cover url(${u})`; });
+        const lastEdit = r.find((x) => x.roll.mode !== 'larp');
+        if (lastEdit) nowIn.replaceChildren(canImg(byKey(lastEdit.roll.stock), 'can-img tiny'), h('span', {}, `${lastEdit.roll.name} in ${byKey(lastEdit.roll.stock).name}`));
+        else nowIn.remove();
+        // the safelit room: the roll in the tank, or the last film you loaded
+        const waiting = r.find((x) => x.roll.mode === 'larp' && !x.roll.developed);
+        const lastBlind = waiting || r.find((x) => x.roll.mode === 'larp');
+        const film = lastBlind ? byKey(lastBlind.roll.stock) : byKey(SETTINGS.lastFilm?.stock || 'portra400') || STOCKS[0];
+        shelf.append(canImg(film, 'can-img'));
+        if (waiting) tag.textContent = `${waiting.roll.name} · ${waiting.roll.frames.length} shots, not developed`; else tag.remove();
       });
     },
     hints: () => [['dpad', 'Move', null], ['a', 'Open'], '|', ['menu', 'Menu', 'menu']],
+    cmd(id) {
+      if (id !== 'delete') return false;
+      const dir = screenEl.querySelector('.rollrow.focus')?.dataset.dir, hit = dir && rolls.find((x) => x.dir === dir);
+      if (hit) deleteRoll(hit.dir, hit.roll, () => go(Home())); else toast('Highlight a roll first.');
+    },
     actions(a) {
+      if (a === 'del') { const dir = screenEl.querySelector('.rollrow.focus')?.dataset.dir; if (!dir) return false; return this.cmd('delete'); }
       if (a === 'menu') {
         const dir = screenEl.querySelector('.rollrow.focus')?.dataset.dir;
         const hit = dir && rolls.find((x) => x.dir === dir);
-        openOverlay(Menu('G5 Darkroom', [
-          ...(hit ? [[`Open ${hit.roll.name}`, () => openRoll(hit.dir, hit.roll)], [`Delete ${hit.roll.name}\u2026`, () => deleteRoll(hit.dir, hit.roll, () => go(Home()))]] : []),
-          ['Open the Rolls folder', () => g5.open(INFO.rolls)],
-          ['Quit', () => g5.quit()],
+        openOverlay(Menu('Larproom', [
+          ...(hit ? [[`Open ${hit.roll.name}`, () => openRoll(hit.dir, hit.roll)], [`Delete ${hit.roll.name}…`, () => deleteRoll(hit.dir, hit.roll, () => go(Home()))]] : []),
+          ['Open the Rolls folder', () => api.open(INFO.rolls)],
+          ['Quit', () => api.quit()],
         ]));
         return;
       }
@@ -210,7 +288,7 @@ function openRoll(dir, roll) {
   else go(GrainLab(dir, roll));
 }
 
-// ---------- IMPORT (Grain Lab shows what's on the card; LarpLab only counts it)
+// ---------- IMPORT (Edit with film shows what's on the card; Shoot blind only counts it)
 function Importer(mode, film) {
   const larp = mode === 'larp';
   let cards = null, picked = new Set();
@@ -257,31 +335,31 @@ function Importer(mode, film) {
     return `${d.fresh} new${d.files.length > d.fresh ? ` \u00B7 ${d.files.length - d.fresh} already${where}` : ''}`;
   }
   function paintKeep() { const i = [...body.querySelectorAll('[data-nav]')].indexOf(body.querySelector('.focus')); paint(); const all = body.querySelectorAll('[data-nav]'); setFocus(all[Math.max(0, i)]); }
-  async function scan() { cards = null; paint(); cards = await g5.cards(); group(); paint(); focusFirst(body); }
+  async function scan() { cards = null; paint(); cards = await api.cards(); group(); paint(); focusFirst(body); }
   function meta() {
     return larp ? { mode: 'larp', stock: film.stock, push: film.push, date: film.date, wb: 'film', border: 'strip', crop: 'orig', halation: 1, scan: SETTINGS.scan || 'neutral', developed: false }
       : { mode: 'grain', stock: SETTINGS.lastStock || STOCKS[0].key, push: 0, date: false, wb: 'shot', border: 'none', crop: 'orig', halation: 1, scan: 'neutral' };
   }
   async function make(files, copy) {
     const prog = openOverlay(Progress(copy ? 'Copying from the card' : 'Making the roll', `${files.length} files`));
-    const off = g5.onProgress((p) => prog.set(p.done / p.of, `${p.done} of ${p.of}`));
+    const off = api.onProgress((p) => prog.set(p.done / p.of, `${p.done} of ${p.of}`));
     try {
-      const { dir, roll } = await g5.newRoll(meta(), files, copy);
+      const { dir, roll } = await api.newRoll(meta(), files, copy);
       off(); closeOverlay();
-      openRoll(dir, roll);
+      if (larp) go(LarpDevelop(dir, roll, true)); else openRoll(dir, roll);
     } catch (e) { off(); closeOverlay(); toast('Import failed: ' + e.message, 5000); }
   }
   function importCard() {
     make(chosen(), true);
   }
   async function importFolder() {
-    const r = await g5.pickFolder();
+    const r = await api.pickFolder();
     if (!r) return;
     if (!r.files.length) { toast('No RAW files in that folder.'); return; }
     make(r.files, false);
   }
   return {
-    larp, title: [larp ? 'LarpLab' : 'Grain Lab', larp ? 'Load the camera' : 'Bring in a roll'],
+    larp, title: [larp ? 'Shoot blind' : 'Edit with film', larp ? 'Load the camera' : 'Bring in a roll'],
     mount(root) {
       body = h('div');
       root.append(h('div.pageform', {}, h('h1', {}, larp ? 'What did you shoot?' : 'Bring in a roll'),
@@ -320,7 +398,7 @@ function GrainLab(dir, roll) {
   ];
   let stepAcc = 0;
   const stock = () => STOCKS[stockIdx];
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => g5.saveRoll(dir, roll), 400); };
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api.saveRoll(dir, roll), 400); };
 
   async function draw() {
     if (!frames.length) return;
@@ -374,7 +452,14 @@ function GrainLab(dir, roll) {
   }
 
   function thumbEl(f, i) {
-    const t = h(`button.thumb${f.mark === 'skip' ? '.skip' : ''}`, { onclick: () => toFrame(i) }, h('span.no', {}, i + 1), f.mark ? h('span.mk', {}, f.mark === 'fav' ? '★' : '✕') : null);
+    const setMark = (m) => { frames[i].mark = frames[i].mark === m ? null : m; refreshThumb(i); save(); };
+    const turn = (d) => { frames[i].rot = (((frames[i].rot || 0) + d) % 360 + 360) % 360; refreshThumb(i); if (i === idx) { fade = true; changed(); } else save(); };
+    const t = h(`button.thumb${f.mark === 'skip' ? '.skip' : ''}`, { onclick: () => toFrame(i),
+      oncontextmenu: (e) => popAt([
+        [f.mark === 'fav' ? 'Unmark favourite' : '★ Mark as favourite', () => setMark('fav')],
+        [f.mark === 'skip' ? 'Don\u2019t skip' : '✕ Skip when developing', () => setMark('skip')],
+        ['Rotate left', () => turn(-90)], ['Rotate right', () => turn(90)],
+      ], e) }, h('span.no', {}, i + 1), f.mark ? h('span.mk', {}, f.mark === 'fav' ? '★' : '✕') : null);
     return t;
   }
   function paintStrip() {
@@ -413,7 +498,10 @@ function GrainLab(dir, roll) {
 
   async function paintShelf() {
     shelf.replaceChildren(...STOCKS.map((s, i) => {
-      return h('button.chip', { onclick: () => toStock(i) }, canImg(s), h('span.tx', {}, h('span.nm', {}, s.short), h('span.is', {}, `${s.iso} · ${s.process}`)));
+      return h('button.chip', { onclick: () => toStock(i), oncontextmenu: (e) => popAt([
+        [`Load ${s.name}`, () => toStock(i)],
+        [isPinned(s.key) ? 'Unpin' : 'Pin to the door', () => togglePin(s.key)],
+      ], e) }, canImg(s), h('span.tx', {}, h('span.nm', {}, s.short), h('span.is', {}, `${s.iso} · ${s.process}`)));
     }));
     markStock();
   }
@@ -452,6 +540,18 @@ function GrainLab(dir, roll) {
     idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null; fade = true;
     markCur(); paintPanel(); draw();
   }
+  // the fridge shows the frame you're on, in whichever film you're looking at
+  function openFridge() {
+    openOverlay(StockBrowser(roll.stock, (k) => toStock(STOCKS.findIndex((s) => s.key === k)), frames.length ? async (k, cv) => {
+      const f = frames[idx];
+      const r = await lab.developPreview(framePath(dir, f), roll, f, byKey(k));
+      const c = render.shape(lab.toCanvas(r), f.rot || 0, roll.crop || 'orig');
+      const W = cv.clientWidth * (devicePixelRatio || 1), H = cv.clientHeight * (devicePixelRatio || 1);
+      cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'), sc = Math.max(W / c.width, H / c.height);
+      g.drawImage(c, (W - c.width * sc) / 2, (H - c.height * sc) / 2, c.width * sc, c.height * sc);
+    } : null));
+  }
   function toStock(i) {
     stockIdx = (i + STOCKS.length) % STOCKS.length;
     roll.stock = stock().key; SETTINGS.lastStock = roll.stock; saveSettings();
@@ -460,7 +560,7 @@ function GrainLab(dir, roll) {
   }
 
   const wheelSlots = () => [
-    { ic: '▦', name: 'Shelf', v: stock().short, run: () => openOverlay(StockBrowser(roll.stock, (k) => toStock(STOCKS.findIndex((s) => s.key === k)))) },
+    { ic: '▦', name: 'Shelf', v: stock().short, run: () => openFridge() },
     { ic: '★', name: 'Pinned', v: `${(SETTINGS.pinned || []).length} stocks`, run: () => {
       const p = SETTINGS.pinned || [];
       if (!p.length) { toast('No pinned stocks yet. Pin some from the shelf.'); return; }
@@ -470,7 +570,7 @@ function GrainLab(dir, roll) {
     { ic: '↻', name: 'Rotate', v: `${frames[idx]?.rot || 0}°`, run: () => openOverlay(Picker('Rotate this frame', [['90', 'Turn right'], ['-90', 'Turn left'], ['180', 'Turn over'], ['0', 'As the camera saved it']], null, (v) => {
       const f = frames[idx]; f.rot = v === '0' ? 0 : (((f.rot || 0) + +v) % 360 + 360) % 360; refreshThumb(idx); changed();
     })) },
-    { ic: '▢', name: 'Borders', v: { none: 'None', white: 'White print', strip: 'Film strip' }[roll.border], run: () => openOverlay(Picker('Borders', [['none', 'None'], ['white', 'White print'], ['strip', 'G5 film strip']], roll.border, (v) => { roll.border = v; changed(); })) },
+    { ic: '▢', name: 'Borders', v: { none: 'None', white: 'White print', strip: 'Film strip' }[roll.border], run: () => openOverlay(Picker('Borders', [['none', 'None'], ['white', 'White print'], ['strip', 'Film strip']], roll.border, (v) => { roll.border = v; changed(); })) },
     { ic: '③', name: 'Date stamp', v: roll.date ? 'On' : 'Off', run: () => openOverlay(Picker('Date stamp', [['on', 'On, orange in the corner'], ['off', 'Off']], roll.date ? 'on' : 'off', (v) => { roll.date = v === 'on'; changed(); })) },
     { ic: '☀', name: 'White balance', v: { shot: 'As shot', film: 'Film', tungsten: 'Tungsten' }[roll.wb], run: () => openOverlay(Picker('White balance', [['shot', 'As shot', 'What the camera set'], ['film', 'Film stock', stock().balance === 3200 ? 'Tungsten film: daylight goes blue' : 'Daylight film: indoor light goes warm'], ['tungsten', 'Tungsten', 'Fixed at 3200K']], roll.wb, (v) => { roll.wb = v; original = null; changed(); })) },
     { ic: '⚑', name: 'Mark', v: { fav: 'Favorite', skip: 'Skip' }[frames[idx]?.mark] || 'None', run: () => openOverlay(Picker('Mark this frame', [['fav', '★ Favorite'], ['skip', '✕ Skip when developing'], ['none', 'No mark']], frames[idx]?.mark || 'none', (v) => { frames[idx].mark = v === 'none' ? null : v; refreshThumb(idx); save(); })) },
@@ -490,18 +590,18 @@ function GrainLab(dir, roll) {
           let c = render.finish(lab.toCanvas(r), f, i, roll, st, when);
           c = sized(c);
           const base = f.name.replace(/\.[^.]+$/, '');
-          await g5.writeFile(`${out}${SEP}${base} ${st.short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
+          await api.writeFile(`${out}${SEP}${base} ${st.short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
           n++;
           prog.set(n / todo.length, `${n} of ${todo.length}${eta(t0, n, todo.length)}`);
         });
         closeOverlay();
-        openOverlay(Confirm('Developed', `${n} frames are in ${roll.name}/Developed.`, 'Show the folder', () => g5.open(out), 'Done'));
+        openOverlay(Confirm('Developed', `${n} frames are in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
       } catch (e) { closeOverlay(); toast('Developing stopped: ' + e.message, 6000); }
     }));
   }
 
   return {
-    title: ['Grain Lab', roll.name],
+    title: ['Edit with film', roll.name],
     mount(root) {
       canvas = h('canvas'); ghost = h('canvas.ghost'); badge = h('div.badge'); busy = h('div.busy');
       const view = h('div.view', {}, canvas, ghost, badge, busy);
@@ -517,7 +617,21 @@ function GrainLab(dir, roll) {
       if (!frames.length) badge.textContent = 'This roll has no frames.';
       draw();
     },
-    leave() { clearTimeout(saveT); g5.saveRoll(dir, roll); },
+    leave() {
+      clearTimeout(saveT); api.saveRoll(dir, roll);
+      if (shown) {                                              // a small print of where you left off, for the light table at home
+        const k = Math.min(1, 640 / Math.max(shown.width, shown.height));
+        const c = new OffscreenCanvas(Math.round(shown.width * k), Math.round(shown.height * k));
+        c.getContext('2d').drawImage(shown, 0, 0, c.width, c.height);
+        render.jpeg(c, 0.85).then((b) => api.writeFile(`${dir}${SEP}.cover.jpg`, b)).catch(() => {});
+      }
+    },
+    cmd(id) {
+      if (id === 'export') return developRoll();
+      if (id === 'delete') return deleteRoll(dir, roll, () => { clearTimeout(saveT); current.leave = null; go(Home()); });
+      if (id === 'fridge') return openFridge();
+      return false;
+    },
     hints: () => [['leftright', 'Frame', null], ['updown', 'Setting', null], ['trig', 'Adjust', null], ['bumpers', 'Stock', null], ['y', 'Wheel'], ['x', 'Original'], '|', ['view', 'Roll'], ['menu', 'Menu']],
     actions(a, v) {
       if (a === 'left') return toFrame(idx - 1);
@@ -541,7 +655,7 @@ function GrainLab(dir, roll) {
       if (a === 'wheel') { if (v.phase === 'open') openOverlay(Wheel(wheelSlots(), v.sticky)); return; }
       if (a === 'view') { openOverlay(RollGrid(frames, thumbs, idx, (i) => toFrame(i))); return; }
       if (a === 'menu') {
-        openOverlay(Menu('Grain Lab', [
+        openOverlay(Menu('Edit with film', [
           ['Develop roll…', developRoll],
           [`Scan style: ${{ neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[roll.scan || 'neutral']}`, () => openOverlay(Picker('Scan style', [['neutral', 'Neutral'], ['warm', 'Warm & soft'], ['cool', 'Cool & crisp']], roll.scan || 'neutral', (s) => { roll.scan = s; changed(); }))],
           ['Settings', () => openOverlay(SettingsSheet())],
@@ -579,7 +693,7 @@ function deleteRoll(dir, roll, after) {
     : `This moves the roll and anything developed from it to the Trash. The ${n} photos in the folder you brought them in from aren\u2019t touched.`,
   'Delete roll', async () => {
     try {
-      const how = await g5.deleteRoll(dir);
+      const how = await api.deleteRoll(dir);
       toast(how === 'trash' ? `${roll.name} is in the Trash.` : `${roll.name} is deleted.`);
       after();
     } catch (e) { toast('Couldn\u2019t delete it: ' + e.message, 5000); }
@@ -595,6 +709,29 @@ function Picker(title, items, cur, pick, sub) {
           h('span', {}, label, note ? h('div', { style: { fontSize: '12px', color: 'var(--dim)', marginTop: '2px' } }, note) : null), v === cur ? h('span.ck', {}, '✓') : null)))));
     },
   };
+}
+// a small menu right where you clicked: right-click and the ⋯ buttons
+function Popup(items, x, y) {
+  return {
+    mount(el) {
+      el.classList.add('pop');
+      const box = h('div.popmenu', {}, ...items.filter(Boolean).map(([label, run, danger]) =>
+        h(`button.popitem${danger ? '.danger' : ''}`, { nav: true, onclick: () => { closeOverlay(); run(); } }, label)));
+      el.append(box);
+      requestAnimationFrame(() => {
+        const r = box.getBoundingClientRect();
+        box.style.left = `${clamp(x, 8, innerWidth - r.width - 8)}px`;
+        box.style.top = `${clamp(y, 8, innerHeight - r.height - 8)}px`;
+      });
+    },
+    hints: () => [['dpad', 'Move', null], ['a', 'Choose'], ['b', 'Close']],
+  };
+}
+function popAt(items, e) {
+  e.preventDefault(); e.stopPropagation();
+  const t = e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : null;
+  const x = e.type === 'contextmenu' || !t ? e.clientX : t.right - 4, y = e.type === 'contextmenu' || !t ? e.clientY : t.bottom + 4;
+  openOverlay(Popup(items, x, y));
 }
 function Menu(title, items) { return Picker(title, items.map(([l, f], i) => [i, l, null]), null, (i) => items[i][1]()); }
 function Confirm(title, sub, yes, run, no = 'Cancel') {
@@ -646,35 +783,81 @@ function Wheel(slots, sticky) {
     },
   };
 }
-function StockBrowser(cur, pick) {
-  const groups = [['neg', 'Colour negative'], ['slide', 'Slide'], ['xpro', 'Cross-processed'], ['bw', 'Black & white'], ['cine', 'Cine']];
-  let root;
-  const pinned = () => new Set(SETTINGS.pinned || []);
-  function paint() {
-    const f = root.querySelector('.focus')?.dataset.key || cur;
-    const P = pinned();
-    root.replaceChildren(h('h2', {}, 'Film shelf'), h('p.sub', {}, `All ${STOCKS.length} stocks from M-Film. Pin the ones you use to find them on the wheel.`),
-      ...groups.flatMap(([k, label]) => {
-        const list = STOCKS.filter((s) => s.kind === k);
-        if (!list.length) return [];
-        return [h('div.group', {}, label), h('div.stockgrid', {}, ...list.map((s) => {
-          return h(`button.chip${s.key === cur ? '.cur' : ''}`, { nav: true, 'data-key': s.key, onclick: () => { closeOverlay(); pick(s.key); } },
-            canImg(s), h('span.tx', {}, h('span.nm', {}, s.name), h('span.is', {}, s.brand)), P.has(s.key) ? h('span.pinned', {}, '★') : null);
-        }))];
-      }));
-    setFocus(root.querySelector(`[data-key="${f}"]`));
+// the film fridge: shelves by look, the door holds your pinned films, and the picked can lifts out
+const SHELVES = [['Warm & soft', ['warm', 'soft', 'pastel']], ['Vivid & true', ['vivid', 'neutral', 'cool']], ['Night & cine', ['tungsten']],
+  ['Strange chemistry', ['xpro', 'red', 'ir']], ['Black & white', ['bw', 'bwsoft']]];
+function StockBrowser(cur, pick, preview) {
+  let root, focusKey = cur, pv, pvT, info, loadBtn, door;
+  const lookKey = (s) => Object.keys(LOOKS).find((k) => LOOKS[k] === lookOf(s));
+  const shelfOf = (s) => SHELVES.findIndex(([, ls]) => ls.includes(lookKey(s)));
+  function can(s, where) {
+    return h(`button.fcan${s.key === cur ? '.cur' : ''}`, { nav: true, 'data-key': s.key, 'data-where': where, title: `${s.brand} ${s.name}`,
+      onclick: () => { if (focusKey === s.key || input.kind === 'touch') { closeOverlay(); pick(s.key); } else show(s.key); },
+      ondblclick: () => { closeOverlay(); pick(s.key); },
+      oncontextmenu: (e) => popAt([[`Load ${s.name}`, () => { closeOverlay(); pick(s.key); }], [isPinned(s.key) ? 'Take off the door' : 'Pin to the door', () => { togglePin(s.key); paintDoor(); }]], e) },
+    canImg(s, 'can-img'), where === 'door' ? h('span.dn', {}, s.name) : null);
+  }
+  function paintDoor() {
+    const P = (SETTINGS.pinned || []).map(byKey);
+    door.replaceChildren(h('div.dl', {}, 'Door · pinned'), ...(P.length ? P.map((s) => can(s, 'door')) : [h('div.dempty', {}, 'Nothing pinned yet.')]),
+      h('div.dhelp', {}, `${input.glyph('menu')} or right-click a film to pin it here.`));
+    root.querySelectorAll('.fcan').forEach((e) => e.classList.toggle('pinned', isPinned(e.dataset.key)));
+  }
+  function show(k) {
+    focusKey = k;
+    const s = byKey(k), look = lookOf(s);
+    root.querySelectorAll('.fcan').forEach((e) => e.classList.toggle('lift', e.dataset.key === k));
+    info.replaceChildren(h('div.br', {}, s.brand), h('h2', {}, s.name),
+      h('div.tags', {}, h('span.tag', { style: { background: look.colour, color: '#fff' } }, look.word), s.iso ? h('span.tag', {}, `ISO ${s.iso}`) : null, s.process ? h('span.tag', {}, s.process) : null,
+        isPinned(k) ? h('span.tag', {}, '★ On the door') : null));
+    loadBtn.textContent = `Load ${s.name}`;
+    if (preview && pv) {
+      clearTimeout(pvT);
+      pv.classList.add('busy');
+      pvT = setTimeout(async () => {
+        try { await preview(k, pv.querySelector('canvas')); } catch {}
+        if (focusKey === k) { pv.classList.remove('busy'); pv.querySelector('.lbl').textContent = `Your frame in ${s.name}`; }
+      }, 180);
+    }
   }
   return {
     noFocus: true,
-    mount(el) { root = h('div.sheet.wide'); el.append(root); paint(); },
-    hints: () => [['dpad', 'Move', null], ['a', 'Load'], ['menu', 'Pin / unpin'], ['b', 'Back']],
+    mount(el) {
+      el.classList.add('full');
+      door = h('div.door');
+      info = h('div.finfo');
+      loadBtn = h('button.btn.primary.load', { nav: true, onclick: () => { closeOverlay(); pick(focusKey); } });
+      pv = preview ? h('div.fpv.busy', {}, h('canvas'), h('div.lbl', {}, 'Developing a preview…')) : h('div.fpv.blind', {}, h('div.lbl', {}, 'Shooting blind: you’ll see it in the tank.'));
+      const body = h('div.fbody', {}, ...SHELVES.map(([label], i) => {
+        const list = STOCKS.filter((s) => shelfOf(s) === i);
+        if (!list.length) return null;
+        const row = h('div.frow', { onwheel: (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } } }, ...list.map((s) => can(s, 'shelf')));
+        return h('div.fshelf', {}, h('div.fl', {}, label), row, h('div.glass'));
+      }));
+      root = h('div.fridge', {}, door, h('div.fcase', {}, body), h('div.fside', {}, pv, info, loadBtn));
+      el.append(root);
+      paintDoor();
+      // hovering looks, clicking again (or double-clicking) loads
+      root.addEventListener('pointerover', (e) => { const c = e.target.closest && e.target.closest('.fcan'); if (c && e.pointerType === 'mouse' && c.dataset.key !== focusKey) show(c.dataset.key); });
+      const start = root.querySelector(`.fcan[data-key="${cur}"][data-where="shelf"]`) || root.querySelector('.fcan');
+      show(start.dataset.key); queueMicrotask(() => setFocus(start));
+    },
+    hints: () => [['dpad', 'Move', null], ['lb', 'Shelf', null], ['a', 'Load'], ['menu', 'Pin'], ['b', 'Back']],
     actions(a) {
-      if (a === 'menu') {
-        const k = root.querySelector('.focus')?.dataset.key; if (!k) return;
-        const p = new Set(SETTINGS.pinned || []); p.has(k) ? p.delete(k) : p.add(k);
-        SETTINGS.pinned = STOCKS.map((s) => s.key).filter((x) => p.has(x)); saveSettings(); paint();
-        return;
+      const f = root.querySelector('.fcan.focus');
+      if ((a === 'left' || a === 'right') && f && f.dataset.where === 'shelf') {
+        const sib = a === 'left' ? f.previousElementSibling : f.nextElementSibling;
+        if (sib) { setFocus(sib); show(sib.dataset.key); input.rumble(0.1, 0, 15); return; }
+        if (a === 'right') return;
       }
+      if (['up', 'down', 'left', 'right'].includes(a)) { navMove(a); const n = root.querySelector('.fcan.focus'); if (n && n.dataset.key !== focusKey) { show(n.dataset.key); input.rumble(0.1, 0, 15); } return; }
+      if (a === 'lb' || a === 'rb') {
+        const rows = [...root.querySelectorAll('.frow')]; const at = Math.max(0, rows.findIndex((r) => r.contains(f)));
+        const n = rows[(at + (a === 'rb' ? 1 : -1) + rows.length) % rows.length].querySelector('.fcan');
+        setFocus(n); show(n.dataset.key); return;
+      }
+      if (a === 'a') { if (f) { closeOverlay(); pick(f.dataset.key); } return; }
+      if (a === 'menu') { if (f) { togglePin(f.dataset.key); paintDoor(); show(focusKey); } return; }
       return false;
     },
   };
@@ -702,9 +885,10 @@ function SettingsSheet() {
       h('div.list', {},
         h('button.item', { nav: true, onclick: () => { SETTINGS.size = SETTINGS.size === 'web' ? 'full' : 'web'; saveSettings(); paint(); } }, 'Developed size', h('span.r', {}, SETTINGS.size === 'web' ? '2048 px, for posting' : 'Full size')),
         h('button.item', { nav: true, onclick: () => { SETTINGS.quality = (SETTINGS.quality || 92) === 92 ? 97 : 92; saveSettings(); paint(); } }, 'JPEG quality', h('span.r', {}, `${SETTINGS.quality || 92}%`)),
-        h('button.item', { nav: true, onclick: () => { SETTINGS.scan = { neutral: 'warm', warm: 'cool', cool: 'neutral' }[SETTINGS.scan || 'neutral']; saveSettings(); paint(); } }, 'LarpLab scan style', h('span.r', {}, { neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[SETTINGS.scan || 'neutral'])),
-        h('button.item', { nav: true, onclick: () => g5.open(INFO.rolls) }, 'Open the Rolls folder', h('span.r', {}, '↗')),
-        h('button.item', { nav: true, onclick: () => g5.open(INFO.data) }, 'Open the data folder', h('span.r', {}, '↗'))));
+        h('button.item', { nav: true, onclick: () => { SETTINGS.sounds = !SETTINGS.sounds; saveSettings(); if (SETTINGS.sounds) sfx('click'); paint(); } }, 'Darkroom sounds', h('span.r', {}, SETTINGS.sounds ? 'On' : 'Off')),
+        h('button.item', { nav: true, onclick: () => { SETTINGS.scan = { neutral: 'warm', warm: 'cool', cool: 'neutral' }[SETTINGS.scan || 'neutral']; saveSettings(); paint(); } }, 'Shoot blind scan style', h('span.r', {}, { neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[SETTINGS.scan || 'neutral'])),
+        h('button.item', { nav: true, onclick: () => api.open(INFO.rolls) }, 'Open the Rolls folder', h('span.r', {}, '↗')),
+        h('button.item', { nav: true, onclick: () => api.open(INFO.data) }, 'Open the data folder', h('span.r', {}, '↗'))));
     setFocus(root.querySelectorAll('[data-nav]')[Math.max(0, f)]);
   }
   return { noFocus: true, mount(el) { root = h('div.sheet'); el.append(root); paint(); } };
@@ -714,15 +898,15 @@ function UpdateSheet() {
   const say = (title, sub, ...btns) => { root.replaceChildren(h('h2', {}, title), h('p.sub', {}, sub), ...btns); focusFirst(root); };
   const okBtn = () => h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'OK');
   async function install(u) {
-    let off = g5.onProgress((p) => { if (p.what === 'update') { bar.style.width = `${p.of ? Math.round(p.done / p.of * 100) : 50}%`; txt.textContent = `${(p.done / 1048576).toFixed(0)} of ${(p.of / 1048576).toFixed(0)} MB`; } });
+    let off = api.onProgress((p) => { if (p.what === 'update') { bar.style.width = `${p.of ? Math.round(p.done / p.of * 100) : 50}%`; txt.textContent = `${(p.done / 1048576).toFixed(0)} of ${(p.of / 1048576).toFixed(0)} MB`; } });
     const bar = h('i'), txt = h('p.sub', {}, 'Starting\u2026');
     root.replaceChildren(h('h2', {}, `Downloading ${u.latest}`), h('div.bar', {}, bar), txt);
     try {
-      await g5.downloadUpdate(u.asset);
+      await api.downloadUpdate(u.asset);
       off();
-      say(`${u.latest} is ready`, 'G5 Darkroom will close, swap in the new version, and open again. Your rolls and settings stay as they are.',
+      say(`${u.latest} is ready`, 'Larproom will close, swap in the new version, and open again. Your rolls and settings stay as they are.',
         h('div.row3', { style: { gridTemplateColumns: '1fr 1fr', padding: 0 } },
-          h('button.btn.primary', { nav: true, onclick: () => { say('Updating\u2026', 'See you in a second.'); g5.installUpdate().catch((e) => say('Couldn\u2019t install', e.message, okBtn())); } }, 'Restart now'),
+          h('button.btn.primary', { nav: true, onclick: () => { say('Updating\u2026', 'See you in a second.'); api.installUpdate().catch((e) => say('Couldn\u2019t install', e.message, okBtn())); } }, 'Restart now'),
           h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Later')));
     } catch (e) { off(); say('Download stopped', e.message, okBtn()); }
   }
@@ -730,7 +914,7 @@ function UpdateSheet() {
     mount(el) {
       root = h('div.sheet', {}, h('h2', {}, 'Updates'), h('p.sub', {}, `You have version ${INFO.version}. Looking for a newer one\u2026`));
       el.append(root);
-      g5.checkUpdate().then((u) => {
+      api.checkUpdate().then((u) => {
         if (!u.latest || !u.newer) return say('You\u2019re up to date', `Version ${u.current} is the latest.`, okBtn());
         const notes = u.notes ? h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--dim)', fontSize: '14px', maxHeight: '30vh', overflow: 'auto', margin: '0 0 14px' } }, u.notes.slice(0, 1500)) : null;
         if (u.canInstall) {
@@ -741,9 +925,9 @@ function UpdateSheet() {
           focusFirst(root);
         } else {
           say(`Version ${u.latest} is out`, INFO.platform === 'darwin'
-            ? 'This copy can\u2019t update itself: macOS is running it from a locked spot (that happens when it\u2019s opened straight from Downloads). Move G5 Darkroom into a folder of its own, open it from there, and updates will install themselves. Or get it from the release page.'
+            ? 'This copy can\u2019t update itself: macOS is running it from a locked spot (that happens when it\u2019s opened straight from Downloads). Move Larproom into a folder of its own, open it from there, and updates will install themselves. Or get it from the release page.'
             : 'Get it from the release page and put it in place of this one. Your Rolls and data folders stay as they are.',
-          h('button.btn.primary', { nav: true, onclick: () => g5.openExternal(u.url) }, 'Open the release page'));
+          h('button.btn.primary', { nav: true, onclick: () => api.openExternal(u.url) }, 'Open the release page'));
         }
       }).catch((e) => say('Couldn\u2019t check', `No answer from GitHub (${e.message}). Are you online?`, okBtn()));
     },
@@ -754,11 +938,11 @@ async function quietCheck() {
   const day = new Date().toDateString();
   if (SETTINGS.lastUpdateCheck === day) { if (SETTINGS.updateWaiting) markUpdate(SETTINGS.updateWaiting); return; }
   try {
-    const u = await g5.checkUpdate();
+    const u = await api.checkUpdate();
     SETTINGS.lastUpdateCheck = day;
     SETTINGS.updateWaiting = u.newer ? u.latest : null;
     saveSettings();
-    if (u.newer) { markUpdate(u.latest); toast(`G5 Darkroom ${u.latest} is out. Home \u2192 Updates to install it.`, 5000); }
+    if (u.newer) { markUpdate(u.latest); toast(`Larproom ${u.latest} is out. Home \u2192 Updates to install it.`, 5000); }
   } catch {}
 }
 function markUpdate(v) {
@@ -767,15 +951,15 @@ function markUpdate(v) {
   if (b) b.textContent = 'Update \u25CF';
 }
 function CreditsSheet() {
-  const link = (t, u) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); g5.openExternal(u); } }, t);
+  const link = (t, u) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.openExternal(u); } }, t);
   return {
     mount(el) {
       el.append(h('div.sheet.credits', {}, h('h2', {}, 'Credits'),
-        h('p', {}, 'G5 Darkroom by Will Baptist (Media.G5). Version ', INFO.version, '. Free software under the GNU GPL v2: ', link('source on GitHub', 'https://github.com/utvugrusty/g5-darkroom'), '.'),
+        h('p', {}, 'Larproom by Will Baptist. Version ', INFO.version, '. Free software under the GNU GPL v2: ', link('source on GitHub', 'https://github.com/utvugrusty/larproom'), '.'),
         h('p', {}, 'The film stocks, their colour tables and the darkroom’s maths (exposure, halation, grain) come from ', link('M-Film', 'https://github.com/HNGSeries/mfilm-canon-film-simulation'), ', film simulation for Canon cameras on Magic Lantern, GPL v2.'),
         h('p', {}, 'Colour for many stocks comes from ', link('spektrafilm', 'https://github.com/andreavolpato/spektrafilm'), ' by Andrea Volpato, and from Pat David’s ', link('film emulation LUTs', 'https://github.com/patdavid/Film-Luts'), ', both under CC BY-SA 4.0.'),
         h('p', {}, 'RAW files are read with ', link('LibRaw', 'https://www.libraw.org'), ' (LGPL 2.1 / CDDL), through ', link('libraw-wasm', 'https://github.com/ybouane/LibRaw-Wasm'), '.'),
-        h('p', {}, 'Film names are the trademarks of their makers and are used only to say which film a look is modelled on. G5 Darkroom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.'),
+        h('p', {}, 'Film names are the trademarks of their makers and are used only to say which film a look is modelled on. Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.'),
         h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Close')));
     },
   };
@@ -806,7 +990,7 @@ function LarpLoad(prev) {
     return false;
   }
   return {
-    larp: true, title: ['LarpLab', 'Load film'],
+    larp: true, title: ['Shoot blind', 'Load film'],
     mount(root) {
       can = h('div.can'); rows = h('div');
       root.append(h('div.pageform', {}, h('h1', {}, 'Load film'), h('p.sub', {}, 'Pick the film and how the lab should develop it. After this you won’t see a frame until the roll is developed. The lab sets each frame’s exposure for you, like a scanner would.'), can, rows));
@@ -825,11 +1009,22 @@ function LarpLoad(prev) {
 }
 
 // ---------- LARPLAB: the tank
-function LarpDevelop(dir, roll) {
+function LarpDevelop(dir, roll, fresh) {
   const s = byKey(roll.stock);
   const frames = roll.frames || [];
+  let scene, timer, note, btn, running = false, skip = false;
+  // a development time that feels right: longer when pushed, shorter when pulled
+  const minutes = Math.max(4, 7.5 * Math.pow(1.4, roll.push || 0));
+  const fmtT = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
   async function run() {
-    const prog = openOverlay(Progress('In the tank', `Developing ${frames.length} frames of ${s.short}`));
+    if (running) return; running = true;
+    btn.textContent = 'Skip the wait'; btn.onclick = () => { skip = true; scene.classList.add('fast'); };
+    scene.classList.add('dev'); paintHints();
+    note.textContent = roll.push ? `${fmtPush(roll.push)}: it stays in a little ${roll.push > 0 ? 'longer' : 'shorter'}.` : 'Agitate, wait, agitate…';
+    let shown = minutes * 60, last = performance.now();
+    const tick = setInterval(() => { const now = performance.now(); shown = Math.max(0, shown - (now - last) / 1000 * (skip ? 40 : 9)); last = now; timer.textContent = fmtT(shown); }, 100);
+    const agitate = setInterval(() => { if (skip) return; replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh'); }, 2600);
+    replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh');
     try {
       for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
@@ -838,36 +1033,78 @@ function LarpDevelop(dir, roll) {
         f.taken = r.meta.timestamp && +r.meta.timestamp > 0 ? +r.meta.timestamp : f.time;
         const c = render.shape(lab.toCanvas(r), 0, 'orig');
         if (roll.date) render.stamp(c, f.taken);
-        await g5.writeFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`, await render.jpeg(c, 0.9));
-        prog.set((i + 1) / frames.length, `${i + 1} of ${frames.length}`);
+        await api.writeFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`, await render.jpeg(c, 0.9));
+        scene.style.setProperty('--p', (i + 1) / frames.length);
+        note.textContent = `${i + 1} of ${frames.length} frames through the tank`;
       }
       roll.developed = true; roll.developedAt = Date.now();
-      await g5.saveRoll(dir, roll);
-      closeOverlay();
-      go(LarpResults(dir, roll));
-    } catch (e) { closeOverlay(); toast('The lab stopped: ' + e.message, 6000); }
+      await api.saveRoll(dir, roll);
+      clearInterval(tick); clearInterval(agitate);
+      timer.textContent = '00:00'; sfx('ding'); input.rumble(0.3, 0.6, 160);
+      scene.classList.add('done'); note.textContent = 'Fixed and rinsed. Hanging it up to dry…';
+      await new Promise((r) => setTimeout(r, skip || REDUCED ? 150 : 1100));
+      go(LarpResults(dir, roll, true));
+    } catch (e) {
+      clearInterval(tick); clearInterval(agitate); running = false;
+      scene.classList.remove('dev'); btn.textContent = 'Try again'; btn.onclick = run;
+      toast('The lab stopped: ' + e.message, 6000);
+    }
   }
   return {
-    larp: true, title: ['LarpLab', roll.name],
+    larp: true, title: ['Shoot blind', roll.name],
     mount(root) {
-      root.append(h('div.pageform', {}, h('h1', {}, `${roll.name} is in the canister`),
-        h('p.sub', {}, `${frames.length} exposures on ${s.brand} ${s.name}${roll.push ? `, to be ${fmtPush(roll.push).toLowerCase()}` : ''}. Develop it to see what you got.`),
-        h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: run }, 'Develop')));
+      timer = h('div.timer', {}, fmtT(minutes * 60));
+      const counter = h('div.counter', {}, h('span.k', {}, 'Shots'), h('span.v', {}, fresh ? '0' : String(frames.length)));
+      scene = h('div.darkroom', {}, h('div.lamp'), h('div.bench'),
+        h('div.loadcan', {}, canImg(s, 'can-img')), Object.assign(h('div.tank'), { innerHTML: TANK }), timer, counter);
+      note = h('p.sub.dnote', {}, `${frames.length} exposures on ${s.brand} ${s.name}${roll.push ? `, to be ${fmtPush(roll.push).toLowerCase()}` : ''}.`);
+      btn = h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: run }, 'Develop');
+      root.append(h('div.pageform.devform', {}, h('h1', {}, `${roll.name} is in the canister`), scene, note, btn));
+      // the roll just came off the card: count the shots onto the canister
+      if (fresh && !REDUCED) {
+        scene.classList.add('loading');
+        const v = counter.querySelector('.v');
+        let n = 0; const step = Math.max(1, Math.ceil(frames.length / 24));
+        const t = setInterval(() => { n = Math.min(frames.length, n + step); v.textContent = String(n); replay(v, 'tick'); sfx('click'); if (n >= frames.length) { clearInterval(t); input.rumble(0.2, 0, 40); } }, 60);
+      } else counter.querySelector('.v').textContent = String(frames.length);
     },
-    hints: () => [['a', 'Develop'], ['b', 'Home']],
-    back: () => go(Home()),
+    hints: () => [['a', running ? 'Skip' : 'Develop'], ['b', 'Home']],
+    back: () => { if (!running) go(Home()); },
   };
 }
 
+// little sounds, made on the spot (off unless turned on in Settings)
+let AC;
+function sfx(kind) {
+  if (!SETTINGS.sounds) return;
+  try {
+    AC = AC || new AudioContext();
+    const t = AC.currentTime, g = AC.createGain(); g.connect(AC.destination);
+    if (kind === 'click') {
+      const o = AC.createOscillator(); o.type = 'square'; o.frequency.value = 1800; o.connect(g);
+      g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03); o.start(t); o.stop(t + 0.04);
+    } else if (kind === 'slosh') {
+      const n = AC.createBuffer(1, AC.sampleRate * 0.6, AC.sampleRate), d = n.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / d.length);
+      const src = AC.createBufferSource(); src.buffer = n;
+      const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(500, t); f.frequency.linearRampToValueAtTime(1400, t + 0.3); f.frequency.linearRampToValueAtTime(400, t + 0.6);
+      src.connect(f); f.connect(g); g.gain.value = 0.12; src.start(t);
+    } else if (kind === 'ding') {
+      const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = 1320; o.connect(g);
+      g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2); o.start(t); o.stop(t + 1.3);
+    }
+  } catch {}
+}
+
 // ---------- LARPLAB: the developed roll, on strips
-function LarpResults(dir, roll) {
+function LarpResults(dir, roll, reveal) {
   const s = byKey(roll.stock);
   const frames = roll.frames || [];
   const scans = [];
   let box;
   async function loadScan(i) {
     if (scans[i]) return scans[i];
-    const bytes = await g5.readFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`);
+    const bytes = await api.readFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`);
     const bm = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
     const c = new OffscreenCanvas(bm.width, bm.height); c.getContext('2d').drawImage(bm, 0, 0);
     return (scans[i] = c);
@@ -880,9 +1117,10 @@ function LarpResults(dir, roll) {
       const st = render.strip(row, s, 200, { push: roll.push });
       const cv = h('canvas', { width: st.width, height: st.height });
       cv.getContext('2d').drawImage(st, 0, 0);
-      const wrap = h('div.frames.s.rise', { style: { width: `${Math.min(100, row.length / 6 * 100)}%` } }, cv);
+      const wrap = h(`div.frames.s.${reveal && !REDUCED ? 'hang' : 'rise'}`, { style: { width: `${Math.min(100, row.length / 6 * 100)}%`, animationDelay: reveal ? `${r * 420}ms` : '0ms', '--tilt': `${((r * 37) % 5 - 2) * 0.35}deg` } }, cv);
+      if (reveal && !REDUCED) setTimeout(() => { if (reveal) { sfx('click'); input.rumble(0.15, 0, 30); } }, r * 420);
       const cellW = 1 / (row.length + (row.length + 1) * (2 / 36));
-      row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index) })));
+      row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index), oncontextmenu: (e) => popAt([['Look closer', () => big(f.index)], ['Print the roll\u2026', () => current.actions('menu')]], e) })));
       box.append(wrap);
     }
     focusFirst(box);
@@ -909,28 +1147,32 @@ function LarpResults(dir, roll) {
           const r = await lab.developFull(framePath(dir, f), roll, f, s, {}, lane);
           let c = render.finish(lab.toCanvas(r), f, i, { ...roll, border: 'strip' }, s, roll.date ? f.taken || f.time : null);
           c = sized(c);
-          await g5.writeFile(`${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
+          await api.writeFile(`${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
           done++;
           prog.set(done / total, `${done} of ${frames.length} frames${eta(t0, done, frames.length)}`);
         });
       }
       if (what !== 'frames') {
         prog.set(done / total, 'Contact sheets');
-        const list = [];
-        for (let i = 0; i < frames.length; i++) list.push({ canvas: await loadScan(i), index: i });
-        const sheets = render.contactSheets(list, s, roll);
-        for (let k = 0; k < sheets.length; k++) await g5.writeFile(`${out}${SEP}${roll.name} - Contact sheet${sheets.length > 1 ? ' ' + (k + 1) : ''}.jpg`, await render.jpeg(sheets[k], 0.92));
+        const sheets = await render.contactSheets(frames.length, (i) => { prog.set((done + i / frames.length * 0.6) / total, 'Contact sheets'); return loadScan(i); }, s, roll, frames);
+        for (let k = 0; k < sheets.length; k++) {
+          const nm = `${roll.name} - Contact sheet${sheets.length > 1 ? ' ' + (k + 1) : ''}`;
+          await api.writeFile(`${out}${SEP}${nm}.jpg`, await render.jpeg(sheets[k].small, 0.92));
+          await api.writeFile(`${out}${SEP}${nm} (archive).jpg`, await render.jpeg(sheets[k].big, 0.9));
+          sheets[k].big.width = sheets[k].big.height = 1;
+        }
         prog.set(1);
       }
       closeOverlay();
-      openOverlay(Confirm('Printed', `Your prints are in ${roll.name}/Developed.`, 'Show the folder', () => g5.open(out), 'Done'));
+      openOverlay(Confirm('Printed', `Your prints are in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
     } catch (e) { closeOverlay(); toast('Printing stopped: ' + e.message, 6000); }
   }
   return {
-    larp: true, title: ['LarpLab', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`],
-    mount(root) { box = h('div'); root.append(h('div.results', {}, box)); paint(); },
+    larp: true, title: ['Shoot blind', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`],
+    mount(root) { box = h('div'); root.append(h('div.results', {}, box)); paint(); if (reveal) box.addEventListener('pointerdown', () => { if (reveal) { reveal = false; box.querySelectorAll('.hang').forEach((e) => { e.style.animationDelay = '0ms'; }); } }, { once: true }); },
     hints: () => [['dpad', 'Move', null], ['a', 'Look closer'], ['menu', 'Print'], ['b', 'Home']],
     actions(a) {
+      if (reveal) { reveal = false; box.querySelectorAll('.hang').forEach((e) => { e.style.animationDelay = '0ms'; }); if (a === 'a') return; }
       if (a === 'menu') {
         openOverlay(Menu('Print the roll', [
           ['Frames and contact sheets', () => exportRoll('both')],
@@ -943,7 +1185,44 @@ function LarpResults(dir, roll) {
       }
       return false;
     },
+    cmd(id) {
+      if (id === 'export') return this.actions('menu');
+      if (id === 'delete') return deleteRoll(dir, roll, () => go(Home()));
+      return false;
+    },
     back: () => go(Home()),
+  };
+}
+
+// ---------- the menu bar
+function menuCmd(id) {
+  if (current && current.cmd && current.cmd(id) !== false) return;
+  const fresh = () => { while (stack.length) closeOverlay(); };
+  ({
+    credits: () => { fresh(); openOverlay(CreditsSheet()); },
+    updates: () => { fresh(); openOverlay(UpdateSheet()); },
+    settings: () => { fresh(); openOverlay(SettingsSheet()); },
+    controls: () => { fresh(); openOverlay(ControlsSheet()); },
+    'new-edit': () => go(Importer('grain')),
+    'new-blind': () => go(LarpLoad()),
+    home: () => go(Home()),
+    'rolls-folder': () => api.open(INFO.rolls),
+    delete: () => route('del'),
+    roll: () => route('view'),
+    export: () => toast('Open a roll first, then develop or print it.'),
+    fridge: () => toast('The film fridge is in Edit with film.'),
+  }[id] || (() => {}))();
+}
+function ControlsSheet() {
+  const rows = [['Choose / back', 'A / B', 'Enter / Esc', 'Click'], ['Move', 'D-pad', 'Arrows', 'Hover'], ['Menu for a thing', '☰', 'M', 'Right-click or ⋯'],
+    ['Delete roll', '☰ → Delete', 'Delete', 'Right-click → Delete'], ['Frame', 'D-pad ← →', '← →', 'Click a frame'], ['Film', 'LB / RB', 'Q / E', 'Click a film'],
+    ['Adjust', 'LT / RT', 'Z / C', 'Drag a slider'], ['Context wheel', 'Hold Y', 'Tab', 'Tab'], ['See the original', 'Hold X', 'Hold Space', 'Hold Original'], ['Zoom', 'R3', 'F', 'Double-click']];
+  return {
+    mount(el) {
+      el.append(h('div.sheet.wide', {}, h('h2', {}, 'Controls'), h('p.sub', {}, 'Everything works with a controller, a keyboard, a mouse or touch. Shortcuts are listed in the menu bar too.'),
+        h('table.controls', {}, h('tr', {}, ...['', 'Controller', 'Keyboard', 'Mouse'].map((t) => h('th', {}, t))),
+          ...rows.map((r) => h('tr', {}, ...r.map((t, i) => h(i ? 'td' : 'th', {}, t)))))));
+    },
   };
 }
 
@@ -957,9 +1236,10 @@ dispatch = (a, v) => {
 };
 let inputAction;
 (async () => {
-  INFO = await g5.info();
+  api.onMenu((id) => menuCmd(id));
+  INFO = await api.info();
   SEP = INFO.platform === 'win32' ? '\\' : '/';
-  SETTINGS = await g5.getSettings();
+  SETTINGS = await api.getSettings();
   STOCKS = await lab.loadStocks();
   inputAction = (a, v) => {
     const ov = stack[stack.length - 1];

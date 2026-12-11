@@ -1,6 +1,6 @@
 # Credits
 
-**G5 Darkroom** by Will Baptist (Media.G5). Free software under the GNU General Public License v2 (see LICENSE).
+**Larproom** by Will Baptist. Free software under the GNU General Public License v2 (see LICENSE).
 
 - **M-Film** (https://github.com/HNGSeries/mfilm-canon-film-simulation), GPL-2.0: the 68 film stocks,
   their colour tables (`app/films/luts`, built with M-Film's own tools), and the darkroom maths in
@@ -15,4 +15,4 @@
 
 The colour tables are adaptations of the CC BY-SA works above and are shared under the same licence.
 Film names are trademarks of their makers, used only to say which film a look is modelled on.
-G5 Darkroom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.
+Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.

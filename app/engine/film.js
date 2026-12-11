@@ -1,10 +1,10 @@
-// G5 Darkroom film engine.
+// Larproom film engine.
 //
 // Develops scene-linear sRGB (from LibRaw, white = 1.0) the way M-Film's darkroom does
 // (ml-dev/filmos/fos_dev.c in https://github.com/HNGSeries/mfilm-canon-film-simulation,
 // GPL-2.0): the scanner's exposure, halation, the film stock's 33^3 colour table over
 // Cineon log code, then grain drawn in clumps and weighted to the mid tones. Push and
-// pull are G5's own addition on top.
+// pull are Larproom's own addition on top.
 
 export const GRID = 33;
 const CIN_BLACK = 0.0108;

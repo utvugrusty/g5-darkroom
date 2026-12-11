@@ -1,5 +1,5 @@
 // Controller, keyboard, mouse and touch, all turned into the same few actions.
-// Actions: up down left right a b lb rb menu view zoom
+// Actions: up down left right a b lb rb menu view zoom del (Delete; acts as Back where nothing deletes)
 //          adjust(amount)   from the triggers (or Z / C), per frame, pressure-sensitive
 //          peek(true|false) hold X (or Space)
 //          wheel(open|aim|release, angle)   hold Y (or Tab)
@@ -16,12 +16,13 @@ const fire = (a, v) => handler(a, v);
 // ---- keyboard
 const KEYS = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
-  Enter: 'a', Escape: 'b', Backspace: 'b', q: 'lb', e: 'rb', m: 'menu', g: 'view', f: 'zoom',
+  Enter: 'a', Escape: 'b', Backspace: 'del', Delete: 'del', q: 'lb', e: 'rb', m: 'menu', g: 'view', f: 'zoom',
 };
 const held = new Set();
 addEventListener('keydown', (ev) => {
   if (ev.target && /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if ((ev.metaKey || ev.ctrlKey) && k !== 'Backspace') return;   // shortcuts belong to the menu bar
   setKind('kbd');
   if (k === 'Tab') { ev.preventDefault(); if (!held.has(k)) { held.add(k); fire('wheel', { phase: 'open' }); } return; }
   if (k === ' ') { ev.preventDefault(); if (!held.has(k)) { held.add(k); fire('peek', true); } return; }
