@@ -90,46 +90,59 @@ export function strip(frames, stock, cellH, opts = {}) {
   const g = c.getContext('2d');
   const top = Math.round((H - cellH) / 2);
   g.fillStyle = '#0e0c0b'; g.fillRect(0, 0, W, H);
-  // sprocket holes, lit from behind
+  // sprocket holes, lit from behind: no two quite the same, edges a little rough and soft
   const ha = MM.holeAlong * u, hx = MM.holeAcross * u, pitch = MM.pitch * u, e = MM.holeEdge * u;
-  g.fillStyle = '#e8e2d6';
+  const rnd = rng(frames.length ? frames[0].index * 7919 + 13 : 1);
+  const soft = Math.max(0.4, u * 0.035);
+  let drift = 0;
   for (let x = pitch * 0.35; x < W - ha; x += pitch) {
-    g.beginPath(); g.roundRect(x, e, ha, hx, u * 0.35); g.fill();
-    g.beginPath(); g.roundRect(x, H - e - hx, ha, hx, u * 0.35); g.fill();
+    drift = drift * 0.7 + (rnd() - 0.5) * u * 0.06;            // the perforator wanders a hair
+    for (const y0 of [e, H - e - hx]) {
+      const w = ha * (1 + (rnd() - 0.5) * 0.05), h = hx * (1 + (rnd() - 0.5) * 0.04);
+      const hxp = x + drift + (rnd() - 0.5) * u * 0.05, hy = y0 + (rnd() - 0.5) * u * 0.06;
+      const l = 222 + rnd() * 14;
+      const grad = g.createLinearGradient(hxp, hy, hxp + w, hy + h);
+      grad.addColorStop(0, `rgb(${l},${l - 6},${l - 18})`); grad.addColorStop(1, `rgb(${l - 10},${l - 15},${l - 26})`);
+      g.save();
+      g.filter = `blur(${soft.toFixed(2)}px)`;
+      g.fillStyle = grad;
+      g.fill(roughRect(hxp, hy, w, h, u * (0.3 + rnd() * 0.15), u * 0.014, rnd));
+      g.restore();
+      if (rnd() < 0.18) {                                       // a speck of dust in the hole
+        g.fillStyle = `rgba(30,26,22,${0.35 + rnd() * 0.4})`;
+        g.beginPath(); g.ellipse(hxp + w * (0.2 + rnd() * 0.6), hy + h * (0.2 + rnd() * 0.6), u * (0.04 + rnd() * 0.08), u * (0.03 + rnd() * 0.05), rnd() * 3, 0, 7); g.fill();
+      }
+    }
   }
-  // frames, each kept whole inside its 36 x 24 window
   // tall frames lie on their side, the way they sit on a real negative
   const pics = frames.map((f) => (f.canvas.height > f.canvas.width ? shape(f.canvas, -90) : f.canvas));
   const fit = (c) => { const s = Math.min(cellW / c.width, cellH / c.height); return [Math.round(c.width * s), Math.round(c.height * s)]; };
-  // light spill: the frame's own light, soft, bleeding a little onto the film around it
-  g.save();
-  g.beginPath(); g.rect(0, e + hx, W, H - 2 * (e + hx)); g.clip();
-  g.globalCompositeOperation = 'lighter';
-  g.filter = `blur(${Math.max(1, cellH * 0.03).toFixed(1)}px)`;
-  pics.forEach((c, k) => {
-    const x0 = gap + k * (cellW + gap);
-    const [w, h] = fit(c);
-    g.globalAlpha = 0.3;
-    g.drawImage(c, x0 + (cellW - w * 1.07) / 2, top + (cellH - h * 1.12) / 2, w * 1.07, h * 1.12);
-  });
-  g.restore();
-  // the frames, each in its 36 x 24 window with softly rounded corners
+  // the frames, each in its 36 x 24 window; the window's edges aren't machine-straight, and soft
   pics.forEach((c, k) => {
     const x0 = gap + k * (cellW + gap);
     const [w, h] = fit(c);
     const x = x0 + (cellW - w) / 2, y = top + (cellH - h) / 2;
+    const r2 = rng((frames[k].index + 1) * 104729);
+    const edge = roughRect(x, y, w, h, u * 0.35, u * 0.07, r2);
     g.save();
-    g.beginPath(); g.roundRect(x, y, w, h, u * 0.45); g.clip();
+    g.clip(edge);
     g.drawImage(c, x, y, w, h);
+    // the edge goes soft and a touch dark, the way the film gate shades it
+    g.filter = `blur(${Math.max(0.5, u * 0.09).toFixed(2)}px)`;
+    g.strokeStyle = 'rgba(10,8,7,0.85)';
+    g.lineWidth = Math.max(1.2, u * 0.16);
+    g.stroke(edge);
     g.restore();
   });
   // edge print: the stock along the top, frame numbers along the bottom
   const band = (top - e - hx);
   const ty = e + hx + band / 2, by = H - e - hx - band / 2;
   const fs = Math.max(6, band * 0.62);
-  g.fillStyle = 'rgba(238,226,198,0.88)';
+  g.save();
+  g.filter = `blur(${Math.max(0.3, u * 0.03).toFixed(2)}px)`;   // exposed onto the film, not printed on it: a little soft
+  g.fillStyle = 'rgba(232,218,188,0.8)';
   g.textBaseline = 'middle';
-  g.font = `600 ${fs}px ui-monospace, Menlo, Consolas, monospace`;
+  g.font = `500 ${fs}px ui-monospace, Menlo, Consolas, monospace`;
   const label = String(stock.name || stock.short).toUpperCase();
   const step = Math.max(cellW * 0.9, g.measureText(label + '    ').width + cellW * 0.25);
   for (let x = gap + cellW * 0.08; x < W - g.measureText(label).width; x += step) g.fillText(label, x, ty);
@@ -140,7 +153,40 @@ export function strip(frames, stock, cellH, opts = {}) {
     g.fillText(`▶ ${n}A`, x0 + cellW * 0.6, by);
   });
   if (opts.push) { g.fillText(opts.push > 0 ? `+${opts.push}` : String(opts.push), W - cellW * 0.25, ty); }
+  g.restore();
   return c;
+}
+
+// a little seeded randomness, so a frame always comes out the same
+function rng(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+// a rounded rectangle whose sides wander a little, smoothly, like a cut or filed edge
+function roughRect(x, y, w, h, r, amp, rnd) {
+  const p = new Path2D();
+  const step = Math.max(2, amp * 6);
+  const side = (len) => {            // smooth wobble along one side: a few soft bumps plus fine grit
+    const n = Math.max(2, Math.ceil(len / step)), pts = [];
+    const ph1 = rnd() * 6.28, ph2 = rnd() * 6.28, f1 = 1 + rnd() * 2, f2 = 4 + rnd() * 5;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, taper = Math.min(1, t * 6, (1 - t) * 6);
+      pts.push(taper * amp * (0.6 * Math.sin(ph1 + t * f1 * 6.28) + 0.3 * Math.sin(ph2 + t * f2 * 6.28) + 0.35 * (rnd() - 0.5)));
+    }
+    return pts;
+  };
+  const T = side(w - 2 * r), R = side(h - 2 * r), B = side(w - 2 * r), L = side(h - 2 * r);
+  p.moveTo(x + r, y + T[0]);
+  T.forEach((d, i) => p.lineTo(x + r + (w - 2 * r) * i / (T.length - 1), y + d));
+  p.quadraticCurveTo(x + w, y, x + w - R[0], y + r);
+  R.forEach((d, i) => p.lineTo(x + w - d, y + r + (h - 2 * r) * i / (R.length - 1)));
+  p.quadraticCurveTo(x + w, y + h, x + w - r, y + h - B[0]);
+  B.forEach((d, i) => p.lineTo(x + w - r - (w - 2 * r) * i / (B.length - 1), y + h - d));
+  p.quadraticCurveTo(x, y + h, x + L[0], y + h - r);
+  L.forEach((d, i) => p.lineTo(x + d, y + h - r - (h - 2 * r) * i / (L.length - 1)));
+  p.quadraticCurveTo(x, y, x + r, y + T[0]);
+  p.closePath();
+  return p;
 }
 
 // one frame on the strip; a tall photo lies on its side, so the strip always runs across
