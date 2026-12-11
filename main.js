@@ -312,7 +312,7 @@ function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
     width: Math.min(1280, width), height: Math.min(800, height), minWidth: 960, minHeight: 600,
-    backgroundColor: '#0b0a09', title: 'Larproom', autoHideMenuBar: true,
+    backgroundColor: '#0b0a09', title: 'Larproom', autoHideMenuBar: true, icon: path.join(__dirname, 'app', 'icon.png'),
     fullscreen: !!process.env.SteamDeck || (process.platform === 'linux' && width <= 1280 && height <= 800),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
