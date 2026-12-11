@@ -6,7 +6,8 @@ const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
 
-const RAW_EXT = new Set(['.nef', '.nrw', '.arw', '.srf', '.sr2', '.cr2', '.cr3', '.crw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw', '.3fr', '.iiq', '.erf', '.kdc', '.mrw', '.x3f']);
+const RAW_EXT = new Set(['.nef', '.nrw', '.arw', '.srf', '.sr2', '.cr2', '.cr3', '.crw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw', '.3fr', '.iiq', '.erf', '.kdc', '.mrw', '.x3f',
+  '.rwl', '.raw', '.dcr', '.mef', '.mos', '.cap', '.fff', '.gpr', '.rwz', '.bay', '.ari', '.mdc', '.dc2', '.k25', '.kc2', '.dcs', '.cs1', '.ptx', '.pxn']);
 // the repo is being renamed; ask the new name first, the old one after (GitHub forwards it)
 const REPOS = ['utvugrusty/larproom', 'utvugrusty/g5-darkroom'];
 
@@ -353,11 +354,27 @@ app.whenReady().then(() => {
   ipcMain.handle('readFile', async (e, p) => { const b = await fsp.readFile(p); return new Uint8Array(b.buffer, b.byteOffset, b.byteLength); });
   ipcMain.handle('writeFile', async (e, p, data) => { await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.writeFile(p, Buffer.from(data)); });
   ipcMain.handle('cards', () => scanCards());
+  // one picker for folders and single photos. Mac lets one dialog do both; Windows and Linux can't, so ask which first
   ipcMain.handle('pickFolder', async (e) => {
-    const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { properties: ['openDirectory'], title: 'Pick a folder of RAW photos' });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const files = (await listRaw(r.filePaths[0])).sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
-    return { folder: r.filePaths[0], files };
+    const win = BrowserWindow.fromWebContents(e.sender);
+    let props = ['openFile', 'openDirectory', 'multiSelections'];
+    if (process.platform !== 'darwin') {
+      const c = await dialog.showMessageBox(win, { type: 'question', message: 'Bring in a whole folder, or pick photos one by one?', buttons: ['A folder', 'Pick photos', 'Cancel'], defaultId: 0, cancelId: 2 });
+      if (c.response === 2) return null;
+      props = c.response === 0 ? ['openDirectory'] : ['openFile', 'multiSelections'];
+    }
+    const r = await dialog.showOpenDialog(win, { properties: props, title: 'Pick a folder or photos',
+      filters: props.includes('openDirectory') && props.length === 1 ? undefined : [{ name: 'RAW photos', extensions: [...RAW_EXT].map((x) => x.slice(1)) }, { name: 'All files', extensions: ['*'] }] });
+    if (r.canceled || !r.filePaths.length) return null;
+    const seen = new Set(), files = [];
+    for (const p of r.filePaths) {
+      let st; try { st = await fsp.stat(p); } catch { continue; }
+      const found = st.isDirectory() ? await listRaw(p)
+        : RAW_EXT.has(path.extname(p).toLowerCase()) ? [{ path: p, name: path.basename(p), size: st.size, mtime: st.mtimeMs }] : [];
+      for (const f of found) if (!seen.has(f.path)) { seen.add(f.path); files.push(f); }
+    }
+    files.sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
+    return { folder: r.filePaths.length === 1 ? r.filePaths[0] : null, files };
   });
   ipcMain.handle('rolls', () => {
     const out = [];
