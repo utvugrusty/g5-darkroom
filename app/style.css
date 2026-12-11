@@ -352,8 +352,6 @@ button:active, .pressed { transform: scale(0.96) !important; }
 
 /* ---- darkroom rituals (Shoot blind only) */
 .titleIn { animation: textIn .28s var(--ease); }
-.ldwrap { text-align: center; max-width: 640px; cursor: pointer; }
-.ldtitle { min-height: 1.3em; }
 .ld { position: relative; width: min(560px, 94%); height: 290px; margin: 14px auto 10px; perspective: 900px; }
 .ld::before { content: ''; position: absolute; inset: -30px -40px; background: radial-gradient(60% 55% at 50% 40%, #5a1710aa, transparent 70%); pointer-events: none; }
 .ld-body { position: absolute; inset: 34px 0 0; border-radius: 26px; background: linear-gradient(#1d1d21, #0f0f11); border: 2px solid #35353b; box-shadow: 0 24px 50px #000b; }
@@ -386,16 +384,10 @@ button:active, .pressed { transform: scale(0.96) !important; }
 .rstrip.print .rfilm { background: none; animation: none; padding: 8px 10px; }
 .rstrip.print .rfilm i.lit { background: #f6f4ef; box-shadow: 0 0 10px #ff4a2e44; }
 
-.unspool { position: absolute; inset: 0; z-index: 5; background: radial-gradient(70% 70% at 50% 40%, #1c0805, #050202); animation: fadeIn .3s both; overflow: hidden; }
-.unspool.out { animation: fadeOut .3s both; }
-.us-can { position: absolute; left: 12%; top: 62px; width: 92px; animation: usShake .7s .55s ease-in-out both; }
-.us-can .can-img { width: 100%; display: block; filter: brightness(.7) saturate(.8); }
-@keyframes usShake { 20% { transform: rotate(-6deg) translateY(-4px); } 45% { transform: rotate(5deg); } 70% { transform: rotate(-3deg); } 100% { transform: none; } }
-.us-strip { position: absolute; left: calc(12% + 70px); top: 168px; height: 40px; width: 0; border-radius: 3px; animation: usPull 1.6s 1.3s ease-in-out forwards;
-  background: repeating-linear-gradient(90deg, transparent 0 9px, #000 9px 15px, transparent 15px 22px) top / 100% 6px no-repeat, repeating-linear-gradient(90deg, transparent 0 9px, #000 9px 15px, transparent 15px 22px) bottom / 100% 6px no-repeat, linear-gradient(#4a2a12, #2f1a0a); }
-@keyframes usPull { to { width: 52%; } }
-.us-reel { position: absolute; right: 12%; top: 112px; width: 118px; height: 118px; border-radius: 50%; border: 8px solid #4a4a52; background: #0a0a0b; animation: spoolSpin 1.9s 1.2s ease-in-out both; }
-.us-reel i { position: absolute; left: 50%; top: 6px; bottom: 6px; width: 6px; margin-left: -3px; background: #34343a; border-radius: 3px; }
-.us-reel i:nth-child(2) { transform: rotate(60deg); } .us-reel i:nth-child(3) { transform: rotate(120deg); }
-.us-title { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; color: #ff7a5f; font-weight: 700; letter-spacing: .08em; }
-@media (prefers-reduced-motion: reduce) { .ld *, .unspool *, .rfilm { animation: none !important; } }
+.sheet.ritual .ld { zoom: .8; }
+.ld.cam .ld-can { animation: canDrop .6s var(--spring) both; }
+.ld.cam .ld-strip { animation: none; width: calc(var(--p, 0) * 330px); transition: width .3s linear; }
+.ld.cam .ld-spool { animation: none; transform: rotate(calc(var(--p, 0) * 900deg)); transition: transform .3s linear; }
+.ld.cam .ld-door { animation: none; transform: rotateY(-108deg); transition: transform .5s ease-in; }
+.ld.cam.shut .ld-door { transform: none; }
+@media (prefers-reduced-motion: reduce) { .ld *, .rfilm { animation: none !important; transition: none !important; } }

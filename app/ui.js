@@ -341,7 +341,7 @@ function Importer(mode, film) {
       : { mode: 'grain', stock: SETTINGS.lastStock || STOCKS[0].key, push: 0, date: false, wb: 'shot', border: 'none', crop: 'orig', halation: 1, scan: 'neutral' };
   }
   async function make(files, copy) {
-    const prog = openOverlay(larp ? RollProgress('wind', `${files.length} exposures`) : Progress(copy ? 'Copying from the card' : 'Making the roll', `${files.length} files`));
+    const prog = openOverlay(larp ? RollProgress('wind', `${files.length} exposures`, byKey(film.stock)) : Progress(copy ? 'Copying from the card' : 'Making the roll', `${files.length} files`));
     const off = api.onProgress((p) => prog.set(p.done / p.of, `${p.done} of ${p.of}`));
     try {
       const { dir, roll } = await api.newRoll(meta(), files, copy);
@@ -394,45 +394,42 @@ const RITUAL_LINES = {
   wind: ['Winding on…', 'Exposing frame by frame…', 'Checking the light meter…', 'Advancing the film…'],
   print: ['Warming up the enlarger…', 'Dodging and burning…', 'Into the stop bath…', 'Hanging prints to dry…'],
 };
-function RollProgress(kind, sub) {
+function RollProgress(kind, sub, stock) {
   const CELLS = 14;
-  let txt, ttl, stop, cells;
+  let txt, ttl, stop, cells, stage, lcd, phase = -1;
+  // loading the roll in is shown as the film going into the camera, and it only moves as fast as the real import does
+  const PHASES = [[0, 'Opening the back'], [0.04, 'Dropping in the canister'], [0.15, 'Threading the leader'], [0.35, 'Winding on'], [0.97, 'Closing the back']];
   return {
     modal: true,
     mount(el) {
-      cells = Array.from({ length: CELLS }, () => h('i'));
       ttl = h('h2.rtitle'); txt = h('p.sub', {}, sub || '');
+      if (kind === 'wind') {
+        lcd = h('b', {}, '0');
+        stage = h('div.ld.cam', {}, h('div.ld-body'), h('div.ld-chamber'), h('div.ld-spool', {}, h('i'), h('i'), h('i')), h('div.ld-strip'),
+          h('div.ld-can', {}, canImg(stock, 'can-img')), h('div.ld-door', {}, h('span', {}, 'LARPROOM')), h('div.ld-lcd', {}, lcd));
+        ttl.textContent = PHASES[0][1];
+        el.append(h('div.sheet.ritual', {}, ttl, stage, txt));
+        return;
+      }
+      cells = Array.from({ length: CELLS }, () => h('i'));
       el.append(h('div.sheet.ritual', {}, ttl, h(`div.rstrip.${kind}`, {}, h('div.rfilm', {}, ...cells)), txt));
       stop = cycle(ttl, RITUAL_LINES[kind]);
     },
-    set(f, t) { const n = Math.round(f * CELLS); cells.forEach((c, i) => c.classList.toggle('lit', i < n)); if (t) txt.textContent = t; },
+    set(f, t) {
+      if (t) txt.textContent = t;
+      if (kind === 'wind') {
+        stage.style.setProperty('--p', f);
+        stage.classList.toggle('shut', f >= 0.97);
+        const n = parseInt(t, 10); if (n >= 0) lcd.textContent = String(n);
+        let at = 0; PHASES.forEach(([p], i) => { if (f >= p) at = i; });
+        if (at !== phase) { phase = at; ttl.textContent = PHASES[at][1]; replay(ttl, 'titleIn'); sfx('click'); }
+        return;
+      }
+      const n = Math.round(f * CELLS); cells.forEach((c, i) => c.classList.toggle('lit', i < n));
+    },
     closed() { if (stop) stop(); },
     hints: () => [],
     actions: () => true,
-  };
-}
-// loading the film into the camera: open the back, drop in the canister, thread the leader, close up, wind to frame one
-function LoadingFilm(film, next) {
-  const s = byKey(film.stock);
-  const timers = []; let done = false, ttl, lcd;
-  const finish = () => { if (done) return; done = true; timers.forEach(clearTimeout); go(next()); };
-  const STEPS = [[0, 'Opening the back'], [650, 'Dropping in the canister'], [1500, 'Threading the leader'], [2750, 'Closing the back'], [3450, 'Advance to frame one']];
-  return {
-    larp: true, title: ['Shoot blind', 'Loading film'],
-    mount(root) {
-      ttl = h('h1.ldtitle', {}, STEPS[0][1]);
-      lcd = h('b', {}, '–');
-      const stage = h('div.ld', {}, h('div.ld-body'), h('div.ld-chamber'), h('div.ld-spool', {}, h('i'), h('i'), h('i')), h('div.ld-strip'),
-        h('div.ld-can', {}, canImg(s, 'can-img')), h('div.ld-door', {}, h('span', {}, 'LARPROOM')), h('div.ld-lcd', {}, lcd));
-      root.append(h('div.pageform.ldwrap', { onclick: finish }, ttl, h('p.sub', {}, `${s.brand} ${s.name}${film.push ? `, ${fmtPush(film.push).toLowerCase()}` : ''}`), stage));
-      if (REDUCED) { timers.push(setTimeout(finish, 500)); return; }
-      STEPS.forEach(([t, x], i) => timers.push(setTimeout(() => { ttl.textContent = x; replay(ttl, 'titleIn'); sfx('click'); if (i === 1) input.rumble(0.25, 0, 60); if (i === 4) { lcd.textContent = '1'; replay(lcd, 'tick'); input.rumble(0.2, 0.2, 80); } }, t)));
-      timers.push(setTimeout(finish, 4200));
-    },
-    leave() { timers.forEach(clearTimeout); },
-    hints: () => [['a', 'Skip'], ['b', 'Skip']],
-    actions() { finish(); return true; },
-    back: finish,
   };
 }
 
@@ -1030,7 +1027,7 @@ function LarpLoad(prev) {
       h('button.loadrow', { nav: true, 'data-row': 'stock', onclick: () => openOverlay(StockBrowser(film.stock, (k) => { film.stock = k; paint(); })) }, h('span.k', {}, 'Film'), h('span.v', {}, `‹  ${s.name}  ›`)),
       h('button.loadrow', { nav: true, 'data-row': 'push', onclick: () => { film.push = film.push >= 3 ? -2 : film.push + 1; paint(); } }, h('span.k', {}, 'Develop at'), h('span.v', {}, `‹  ${fmtPush(film.push)}  ›`)),
       h('button.loadrow', { nav: true, 'data-row': 'date', onclick: () => { film.date = !film.date; paint(); } }, h('span.k', {}, 'Date stamp'), h('span.v', {}, film.date ? 'On' : 'Off')),
-      h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: () => { SETTINGS.larpStock = film.stock; saveSettings(); go(LoadingFilm(film, () => Importer('larp', film))); } }, 'Load the film'));
+      h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: () => { SETTINGS.larpStock = film.stock; saveSettings(); go(Importer('larp', film)); } }, 'Load the film'));
     setFocus(rows.querySelectorAll('[data-nav]')[Math.max(0, f)]);
   }
   const rowOf = () => rows.querySelector('.focus')?.dataset.row;
@@ -1078,20 +1075,7 @@ function LarpDevelop(dir, roll, fresh) {
   const frames = roll.frames || [];
   const steps = processSteps(s, roll.push);
   const total = steps.reduce((t, [, m]) => t + m, 0) * 60;    // seconds on the clock
-  let scene, timer, note, btn, chips, running = false, quiet = false, skipIntro = null;
-  // lights out, crack the canister, pull the film onto the reel, then it goes in the tank
-  function unspoolIntro() {
-    return new Promise((res) => {
-      if (REDUCED || quiet) return res();
-      const title = h('div.us-title', {}, 'Lights out\u2026');
-      const ov = h('div.unspool', {}, h('div.us-can', {}, canImg(s, 'can-img')), h('div.us-strip'), h('div.us-reel', {}, h('i'), h('i'), h('i')), title);
-      scene.append(ov);
-      const ts = [[700, 'Cracking the canister'], [1500, 'Unspooling onto the reel'], [2350, 'Into the tank it goes']].map(([t, x]) => setTimeout(() => { title.textContent = x; replay(title, 'titleIn'); sfx('click'); }, t));
-      let tEnd;
-      const end = () => { ts.forEach(clearTimeout); clearTimeout(tEnd); skipIntro = null; ov.classList.add('out'); setTimeout(() => ov.remove(), 300); res(); };
-      tEnd = setTimeout(end, 3000); skipIntro = end;
-    });
-  }
+  let scene, timer, note, btn, chips, running = false, quiet = false;
   const fmtT = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
   // where the roll is in the process, for a fraction p of the real work done
   function paintStep(p) {
@@ -1104,10 +1088,8 @@ function LarpDevelop(dir, roll, fresh) {
   }
   async function run() {
     if (running) return; running = true;
-    btn.textContent = 'Skip the show'; btn.onclick = () => { quiet = true; scene.classList.add('fast'); btn.disabled = true; btn.textContent = 'Developing…'; if (skipIntro) skipIntro(); };
-    paintHints();
-    await unspoolIntro();
-    scene.classList.add('dev');
+    btn.textContent = 'Skip the show'; btn.onclick = () => { quiet = true; scene.classList.add('fast'); btn.disabled = true; btn.textContent = 'Developing…'; };
+    scene.classList.add('dev'); paintHints();
     // the clock follows the real work: frames done, plus a guess at how far into the next one we are
     let done = 0, t0 = performance.now(), lastAt = t0, shownP = 0, step = -1;
     const tick = setInterval(() => {
