@@ -129,6 +129,18 @@ export function strip(frames, stock, cellH, opts = {}) {
     const [w, h] = fit(c);
     const x = x0 + (cellW - w) / 2, y = top + (cellH - h) / 2;
     const r2 = rng((frames[k].index + 1) * 104729);
+    const mk = opts.marks && opts.marks[frames[k].index];
+    if (mk && mk.cut) {                                         // cut out of the strip: an empty window, with the cut lines still showing
+      g.save();
+      g.fillStyle = '#050403'; g.fillRect(x0 + u * 0.5, top, cellW - u, cellH);
+      g.strokeStyle = 'rgba(240,226,196,0.55)'; g.lineWidth = Math.max(1, u * 0.12); g.setLineDash([u * 0.7, u * 0.5]);
+      g.strokeRect(x0 + u * 0.5, top, cellW - u, cellH);
+      g.setLineDash([]); g.fillStyle = 'rgba(240,226,196,0.6)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `700 ${(u * 2.6).toFixed(1)}px "Courier New", Courier, monospace`;
+      g.fillText('CUT', x0 + cellW / 2, top + cellH / 2);
+      g.restore();
+      return;
+    }
     const edge = roughRect(x, y, w, h, u * 0.35, u * 0.07, r2);
     g.save();
     g.clip(edge);
@@ -139,6 +151,16 @@ export function strip(frames, stock, cellH, opts = {}) {
     g.lineWidth = Math.max(1.2, u * 0.16);
     g.stroke(edge);
     g.restore();
+    if (mk && mk.keep) {                                       // a keeper: a little circled check in the corner of the frame
+      const r = u * 1.15, cx = x + w - r * 1.9, cy = y + h - r * 1.9;
+      g.save();
+      g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = u * 0.5;
+      g.strokeStyle = '#ffb347'; g.lineWidth = Math.max(1.2, u * 0.2); g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+      g.lineWidth = Math.max(1.5, u * 0.26);
+      g.beginPath(); g.moveTo(cx - r * 0.45, cy + r * 0.02); g.lineTo(cx - r * 0.1, cy + r * 0.4); g.lineTo(cx + r * 0.5, cy - r * 0.38); g.stroke();
+      g.restore();
+    }
   });
   // edge print: the stock along the top, frame numbers along the bottom
   const band = (top - e - hx);
@@ -157,6 +179,17 @@ export function strip(frames, stock, cellH, opts = {}) {
     const n = frameNo(f.index);
     g.fillText(String(n), x0 + cellW * 0.12, by);
     g.fillText(`▶ ${n}A`, x0 + cellW * 0.6, by);
+    const mk = opts.marks && opts.marks[f.index];
+    if (mk && mk.rating && !mk.cut) {                           // the rating, typed onto the strip's border
+      g.save();
+      g.filter = 'none';
+      g.translate(x0 + cellW * 0.965, by); g.rotate(((f.index * 29) % 7 - 3) * 0.012);
+      g.textAlign = 'right';
+      g.font = `700 ${(u * 1.55).toFixed(1)}px "Courier New", Courier, monospace`;
+      g.fillStyle = 'rgba(244,232,204,0.94)'; g.shadowColor = 'rgba(255,235,190,0.35)'; g.shadowBlur = u * 0.25;
+      g.fillText(`${mk.rating}/5`, 0, 0);
+      g.restore();
+    }
   });
   if (opts.push) { g.fillText(opts.push > 0 ? `+${opts.push}` : String(opts.push), W - cellW * 0.25, ty); }
   g.restore();
@@ -223,7 +256,9 @@ export function pushLine(p) {
   return `${p > 0 ? 'Pushed' : 'Pulled'} ${STOPS[n] || n + ' stops'} (${p > 0 ? '+' : '−'}${n})`;
 }
 // count: frames on the roll; load(i) gives frame i's canvas; info: the roll's frames (for dates)
-export async function contactSheets(count, load, stock, roll, info = [], small = 4200) {
+export async function contactSheets(count, load, stock, roll, info = [], small = 4200, extra = {}) {
+  const ids = extra.only || Array.from({ length: count }, (_, i) => i);
+  count = ids.length;
   const PAPER_W = 13000, margin = 640, cols = 6, rows = 6;
   const inner = PAPER_W - margin * 2;
   const cellH = Math.floor(inner / (cols * 1.5 + (cols + 1) * (MM.gap / MM.frame)) * 0.97);
@@ -238,7 +273,7 @@ export async function contactSheets(count, load, stock, roll, info = [], small =
     const g = c.getContext('2d');
     g.fillStyle = PAPER; g.fillRect(0, 0, PAPER_W, H);
     // header: the film and when it was shot, then how it was pushed and which sheet
-    const range = dateRange(info.slice(s * 36, s * 36 + 36));
+    const range = dateRange(ids.slice(s * 36, s * 36 + 36).map((j) => info[j]).filter(Boolean));
     g.textBaseline = 'alphabetic';
     g.fillStyle = '#1a1816';
     g.font = '600 150px Inter, ui-sans-serif, system-ui, sans-serif';
@@ -253,13 +288,13 @@ export async function contactSheets(count, load, stock, roll, info = [], small =
       for (let k = 0; k < cols; k++) {
         const i = s * 36 + r * cols + k;
         if (i >= count) break;
-        const src = await load(i);
+        const src = await load(ids[i]);
         const sc = Math.min(1, (cellH * 1.5) / Math.max(src.width, src.height));  // no bigger than the window needs
         let cv = src;
         if (sc < 1) { cv = new OffscreenCanvas(Math.round(src.width * sc), Math.round(src.height * sc)); const gg = cv.getContext('2d'); gg.imageSmoothingQuality = 'high'; gg.drawImage(src, 0, 0, cv.width, cv.height); }
-        row.push({ canvas: cv, index: i });
+        row.push({ canvas: cv, index: ids[i] });
       }
-      const st = strip(row, stock, cellH, { push: roll.push, hole: true });
+      const st = strip(row, stock, cellH, { push: roll.push, hole: true, marks: extra.marks });
       const y = margin + head + r * (stripH + space);
       const ang = (rnd() - 0.5) * 0.012, dx = (rnd() - 0.5) * cellH * 0.12, dy = (rnd() - 0.5) * space * 0.35;
       g.save();
@@ -287,7 +322,7 @@ export function finish(canvas, frame, index, roll, stock, when) {
   let c = shape(canvas, frame.rot || 0, roll.crop || 'orig');
   if (roll.date && when) stamp(c, when);
   if (roll.border === 'white') c = whitePrint(c);
-  else if (roll.border === 'strip') c = stripFrame(c, index, stock, { push: roll.push });
+  else if (roll.border === 'strip') c = stripFrame(c, index, stock, { push: roll.push, marks: { [index]: { rating: roll.stampRating === false ? 0 : frame.rating | 0, keep: roll.stampKeep === false ? false : !!frame.keep } } });
   return c;
 }
 

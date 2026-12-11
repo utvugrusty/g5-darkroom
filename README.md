@@ -3,7 +3,7 @@
 Film simulation for RAW photos, built on [M-Film](https://github.com/HNGSeries/mfilm-canon-film-simulation)'s 68 film stocks.
 
 - **Edit with film**: bring in a roll, try films on it, set exposure, push/pull and halation, then develop the roll.
-- **Shoot blind**: load a film, import without looking, and see the roll only once it's developed, on film strips and contact sheets.
+- **Shoot blind**: load a film, import without looking, and see the roll only once it's developed, on film strips and contact sheets. Then cull it: stamp a rating (1/5 to 5/5) on the strip's border, mark keepers with a check, cut the rest out with scissors, and print only the keepers or anything rated 3/5 and up, as frames, a contact sheet, or both.
 
 Works with a controller (Steam Deck), touch, or keyboard and mouse.
 
