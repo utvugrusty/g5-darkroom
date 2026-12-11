@@ -4,6 +4,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
+const { spawn, execFile } = require('child_process');
 
 const RAW_EXT = new Set(['.nef', '.nrw', '.arw', '.srf', '.sr2', '.cr2', '.cr3', '.crw', '.raf', '.dng', '.orf', '.rw2', '.pef', '.srw', '.3fr', '.iiq', '.erf', '.kdc', '.mrw', '.x3f']);
 const REPO = 'utvugrusty/g5-darkroom';
@@ -121,6 +122,98 @@ function newRoll(meta) {
   return { dir, roll };
 }
 
+// ---- updating from GitHub Releases: download the new app next to the data, swap it in after quitting
+const ASSET_END = { darwin: '-mac.zip', win32: '-windows-portable.exe', linux: '-steamdeck.AppImage' };
+function newer(a, b) {
+  const pa = String(a || '').split('.').map(Number), pb = String(b || '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+}
+// what gets replaced: the .app, the portable .exe or the AppImage. null when it can't be (not packaged,
+// or macOS is running it from a read-only copy)
+function updateTarget() {
+  if (!app.isPackaged) return null;
+  if (process.platform === 'darwin') {
+    const exe = app.getPath('exe'), i = exe.indexOf('.app/');
+    if (i < 0 || exe.includes('/AppTranslocation/')) return null;
+    const bundle = exe.slice(0, i + 4);
+    return writable(path.dirname(bundle)) ? bundle : null;
+  }
+  if (process.platform === 'win32') return process.env.PORTABLE_EXECUTABLE_FILE || null;
+  if (process.platform === 'linux') return process.env.APPIMAGE || null;
+  return null;
+}
+const updDir = () => path.join(DATA, 'update');
+let staged = null;     // path of the new app, ready to swap in
+async function downloadUpdate(asset, progress) {
+  if (!/^https:\/\/github\.com\/utvugrusty\/g5-darkroom\/releases\/download\//.test(asset.url)) throw new Error('That download isn\'t from G5 Darkroom\'s releases.');
+  await fsp.rm(updDir(), { recursive: true, force: true });
+  await fsp.mkdir(updDir(), { recursive: true });
+  const file = path.join(updDir(), path.basename(asset.name));
+  const r = await net.fetch(asset.url, { headers: { 'User-Agent': 'G5-Darkroom' } });
+  if (!r.ok) throw new Error(`Download failed (${r.status})`);
+  const total = +r.headers.get('content-length') || asset.size || 0;
+  const out = fs.createWriteStream(file);
+  let got = 0, last = 0;
+  const reader = r.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (!out.write(value)) await new Promise((res) => out.once('drain', res));
+    if (got - last > 1 << 20) { last = got; progress(got, total); }
+  }
+  await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+  if (total && got !== total) throw new Error('The download was cut short. Try again.');
+  progress(got, total);
+  if (process.platform === 'darwin') {
+    const into = path.join(updDir(), 'new');
+    await new Promise((res, rej) => execFile('/usr/bin/ditto', ['-x', '-k', file, into], (e) => (e ? rej(e) : res())));
+    const appName = (await fsp.readdir(into)).find((n) => n.endsWith('.app'));
+    if (!appName) throw new Error('The download had no app in it.');
+    staged = path.join(into, appName);
+  } else {
+    await fsp.chmod(file, 0o755).catch(() => {});
+    staged = file;
+  }
+  return true;
+}
+function installUpdate() {
+  const target = updateTarget();
+  if (!staged || !target) throw new Error('Nothing is ready to install.');
+  const pid = process.pid;
+  const log = path.join(updDir(), 'install.log');
+  let child;
+  if (process.platform === 'win32') {
+    const bat = path.join(updDir(), 'install.cmd');
+    fs.writeFileSync(bat, [
+      '@echo off',
+      ':wait',
+      `tasklist /FI "PID eq ${pid}" | find "${pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
+      'set n=0',
+      ':copy',
+      `copy /y "${staged}" "${target}" >nul && goto done`,
+      'set /a n+=1',
+      'if %n% lss 20 (timeout /t 1 /nobreak >nul & goto copy)',
+      ':done',
+      `start "" "${target}"`,
+    ].join('\r\n'));
+    child = spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true });
+  } else {
+    const q = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
+    const sh = path.join(updDir(), 'install.sh');
+    const swap = process.platform === 'darwin'
+      ? [`rm -rf ${q(target + '.old')}`, `mv ${q(target)} ${q(target + '.old')} && mv ${q(staged)} ${q(target)} || mv ${q(target + '.old')} ${q(target)}`,
+         `rm -rf ${q(target + '.old')}`, `xattr -dr com.apple.quarantine ${q(target)} 2>/dev/null`, `open ${q(target)}`]
+      : [`cp -f ${q(staged)} ${q(target + '.new')} && chmod +x ${q(target + '.new')} && mv -f ${q(target + '.new')} ${q(target)}`, `nohup ${q(target)} >/dev/null 2>&1 &`];
+    fs.writeFileSync(sh, ['#!/bin/sh', `exec >${q(log)} 2>&1`, `while kill -0 ${pid} 2>/dev/null; do sleep 0.5; done`, ...swap, ''].join('\n'), { mode: 0o755 });
+    child = spawn('/bin/sh', [sh], { detached: true, stdio: 'ignore' });
+  }
+  child.unref();
+  setTimeout(() => app.quit(), 200);
+  return true;
+}
+
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
@@ -224,11 +317,17 @@ app.whenReady().then(() => {
   ipcMain.handle('open', (e, p) => shell.openPath(p));
   ipcMain.handle('openExternal', (e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
   ipcMain.handle('update:check', async () => {
-    const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'G5-Darkroom' } });
+    const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'G5-Darkroom', Accept: 'application/vnd.github+json' } });
+    if (r.status === 404) return { latest: null, current: app.getVersion() };   // nothing released yet
     if (!r.ok) throw new Error(`GitHub said ${r.status}`);
     const j = await r.json();
-    return { latest: String(j.tag_name || '').replace(/^v/, ''), current: app.getVersion(), url: j.html_url, notes: j.body || '' };
+    const latest = String(j.tag_name || '').replace(/^v/, '');
+    const asset = (j.assets || []).find((a) => a.name.endsWith(ASSET_END[process.platform] || '\0'));
+    return { latest, current: app.getVersion(), newer: newer(latest, app.getVersion()), url: j.html_url, notes: j.body || '',
+      asset: asset ? { url: asset.browser_download_url, name: asset.name, size: asset.size } : null, canInstall: !!asset && !!updateTarget() };
   });
+  ipcMain.handle('update:download', (e, asset) => downloadUpdate(asset, (done, of) => e.sender.send('progress', { what: 'update', done, of })));
+  ipcMain.handle('update:install', () => installUpdate());
   ipcMain.handle('quit', () => app.quit());
 
   createWindow();

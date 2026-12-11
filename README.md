@@ -15,6 +15,14 @@ Works with a controller (Steam Deck), touch, or keyboard and mouse.
 3. The first time, **right-click the app → Open → Open**. The app isn't signed with an Apple
    developer account, so macOS asks once.
 
+## Updates
+
+Home → **Updates** finds the newest release, downloads it, and swaps it in when the app restarts.
+Your `Rolls` and `data` folders aren't touched. The app also looks once a day when it opens.
+
+To publish a release: raise `version` in `package.json` and push a commit with `[release]` in its
+message. The build puts the app on a GitHub Release named after that version.
+
 ## Controls
 
 | | Controller | Keyboard |

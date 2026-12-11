@@ -98,21 +98,39 @@ export function strip(frames, stock, cellH, opts = {}) {
     g.beginPath(); g.roundRect(x, H - e - hx, ha, hx, u * 0.35); g.fill();
   }
   // frames, each kept whole inside its 36 x 24 window
-  frames.forEach((f, k) => {
+  // tall frames lie on their side, the way they sit on a real negative
+  const pics = frames.map((f) => (f.canvas.height > f.canvas.width ? shape(f.canvas, -90) : f.canvas));
+  const fit = (c) => { const s = Math.min(cellW / c.width, cellH / c.height); return [Math.round(c.width * s), Math.round(c.height * s)]; };
+  // light spill: the frame's own light, soft, bleeding a little onto the film around it
+  g.save();
+  g.beginPath(); g.rect(0, e + hx, W, H - 2 * (e + hx)); g.clip();
+  g.globalCompositeOperation = 'lighter';
+  g.filter = `blur(${Math.max(1, cellH * 0.03).toFixed(1)}px)`;
+  pics.forEach((c, k) => {
     const x0 = gap + k * (cellW + gap);
-    const s = Math.min(cellW / f.canvas.width, cellH / f.canvas.height);
-    const w = Math.round(f.canvas.width * s), h = Math.round(f.canvas.height * s);
-    g.fillStyle = '#060505'; g.fillRect(x0, top, cellW, cellH);
-    g.drawImage(f.canvas, x0 + (cellW - w) / 2, top + (cellH - h) / 2, w, h);
+    const [w, h] = fit(c);
+    g.globalAlpha = 0.3;
+    g.drawImage(c, x0 + (cellW - w * 1.07) / 2, top + (cellH - h * 1.12) / 2, w * 1.07, h * 1.12);
   });
-  // edge print: G5 and the stock along the top, frame numbers along the bottom
+  g.restore();
+  // the frames, each in its 36 x 24 window with softly rounded corners
+  pics.forEach((c, k) => {
+    const x0 = gap + k * (cellW + gap);
+    const [w, h] = fit(c);
+    const x = x0 + (cellW - w) / 2, y = top + (cellH - h) / 2;
+    g.save();
+    g.beginPath(); g.roundRect(x, y, w, h, u * 0.45); g.clip();
+    g.drawImage(c, x, y, w, h);
+    g.restore();
+  });
+  // edge print: the stock along the top, frame numbers along the bottom
   const band = (top - e - hx);
   const ty = e + hx + band / 2, by = H - e - hx - band / 2;
   const fs = Math.max(6, band * 0.62);
   g.fillStyle = 'rgba(238,226,198,0.88)';
   g.textBaseline = 'middle';
   g.font = `600 ${fs}px ui-monospace, Menlo, Consolas, monospace`;
-  const label = `G5 ${String(stock.short || stock.name).toUpperCase()}`;
+  const label = String(stock.name || stock.short).toUpperCase();
   const step = Math.max(cellW * 0.9, g.measureText(label + '    ').width + cellW * 0.25);
   for (let x = gap + cellW * 0.08; x < W - g.measureText(label).width; x += step) g.fillText(label, x, ty);
   frames.forEach((f, k) => {
@@ -125,13 +143,11 @@ export function strip(frames, stock, cellH, opts = {}) {
   return c;
 }
 
-// one frame on the strip, with a sliver of the frames either side
+// one frame on the strip; a tall photo lies on its side, so the strip always runs across
 export function stripFrame(canvas, index, stock, opts) {
-  const tall = canvas.height > canvas.width;
-  const src = tall ? shape(canvas, 90) : canvas;
-  const cellH = Math.min(src.height, Math.round(src.width / 1.5));
-  const s = strip([{ canvas: src, index }], stock, cellH, opts);
-  return tall ? shape(s, -90) : s;
+  const long = Math.max(canvas.width, canvas.height), short = Math.min(canvas.width, canvas.height);
+  const cellH = Math.min(short, Math.round(long / 1.5));
+  return strip([{ canvas, index }], stock, cellH, opts);
 }
 
 // ---- contact sheet: strips of six on white paper, 36 frames a sheet

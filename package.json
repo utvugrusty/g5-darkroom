@@ -1,7 +1,7 @@
 {
   "name": "g5-darkroom",
   "productName": "G5 Darkroom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Film simulation darkroom for RAW photos, built on M-Film's film stocks. Grain Lab and LarpLab.",
   "author": "Will Baptist (Media.G5)",
   "license": "GPL-2.0-only",

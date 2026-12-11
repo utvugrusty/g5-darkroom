@@ -1,8 +1,8 @@
 name: Build
 
 # Every push builds the apps and keeps them as downloads on the run's page for 30 days.
-# A version tag (v0.1.0, v0.2.0, ...) also puts them on a GitHub Release, which the app's
-# "Check for updates" looks at.
+# A push whose commit message has [release] in it also publishes a GitHub Release named after
+# the version in package.json (if that version isn't out yet). The app's Updates finds it there.
 on:
   push:
     branches: ["**"]
@@ -25,6 +25,14 @@ jobs:
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - uses: actions/upload-artifact@v4
         with: { name: G5-Darkroom-mac, path: dist/*.zip, retention-days: 30 }
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with: { files: dist/*.zip, generate_release_notes: true }
+      - name: Publish a release
+        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V is already out; bump the version in package.json to release again."
+          else
+            NOTES=$(git log -1 --format=%b | sed '/^Co-Authored-By/d;/^Claude-Session/d')
+            gh release create "v$V" dist/*.zip --target "$GITHUB_SHA" --title "G5 Darkroom $V" --notes "$NOTES"
+          fi

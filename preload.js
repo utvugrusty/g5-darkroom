@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('g5', {
   open: call('open'),
   openExternal: call('openExternal'),
   checkUpdate: call('update:check'),
+  downloadUpdate: call('update:download'),
+  installUpdate: call('update:install'),
   quit: call('quit'),
   onProgress: (fn) => { const h = (e, p) => fn(p); ipcRenderer.on('progress', h); return () => ipcRenderer.off('progress', h); },
 });

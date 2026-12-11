@@ -166,6 +166,7 @@ function Home() {
           h('button.btn.small', { nav: true, onclick: () => openOverlay(SettingsSheet()) }, 'Settings'),
           h('button.btn.small', { nav: true, onclick: () => openOverlay(UpdateSheet()) }, 'Updates'),
           h('button.btn.small', { nav: true, onclick: () => openOverlay(CreditsSheet()) }, 'Credits')))));
+      if (SETTINGS.updateWaiting) setTimeout(() => markUpdate(SETTINGS.updateWaiting), 0);
       g5.rolls().then((r) => {
         rolls = r;
         recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }) => h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll) },
@@ -685,22 +686,60 @@ function SettingsSheet() {
 }
 function UpdateSheet() {
   let root;
+  const say = (title, sub, ...btns) => { root.replaceChildren(h('h2', {}, title), h('p.sub', {}, sub), ...btns); focusFirst(root); };
+  const okBtn = () => h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'OK');
+  async function install(u) {
+    let off = g5.onProgress((p) => { if (p.what === 'update') { bar.style.width = `${p.of ? Math.round(p.done / p.of * 100) : 50}%`; txt.textContent = `${(p.done / 1048576).toFixed(0)} of ${(p.of / 1048576).toFixed(0)} MB`; } });
+    const bar = h('i'), txt = h('p.sub', {}, 'Starting\u2026');
+    root.replaceChildren(h('h2', {}, `Downloading ${u.latest}`), h('div.bar', {}, bar), txt);
+    try {
+      await g5.downloadUpdate(u.asset);
+      off();
+      say(`${u.latest} is ready`, 'G5 Darkroom will close, swap in the new version, and open again. Your rolls and settings stay as they are.',
+        h('div.row3', { style: { gridTemplateColumns: '1fr 1fr', padding: 0 } },
+          h('button.btn.primary', { nav: true, onclick: () => { say('Updating\u2026', 'See you in a second.'); g5.installUpdate().catch((e) => say('Couldn\u2019t install', e.message, okBtn())); } }, 'Restart now'),
+          h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Later')));
+    } catch (e) { off(); say('Download stopped', e.message, okBtn()); }
+  }
   return {
     mount(el) {
-      root = h('div.sheet', {}, h('h2', {}, 'Updates'), h('p.sub', {}, `You have version ${INFO.version}. Looking for a newer one…`));
+      root = h('div.sheet', {}, h('h2', {}, 'Updates'), h('p.sub', {}, `You have version ${INFO.version}. Looking for a newer one\u2026`));
       el.append(root);
       g5.checkUpdate().then((u) => {
-        const newer = u.latest && u.latest.localeCompare(u.current, undefined, { numeric: true }) > 0;
-        root.replaceChildren(h('h2', {}, newer ? `Version ${u.latest} is out` : 'You are up to date'),
-          h('p.sub', {}, newer ? 'Download it from the release page and put it on the drive in place of this one. Your Rolls and data folders stay as they are.' : `Version ${u.current} is the latest.`),
-          newer ? h('button.btn.primary', { nav: true, onclick: () => g5.openExternal(u.url) }, 'Open the release page') : h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'OK'));
-        focusFirst(root);
-      }).catch((e) => {
-        root.replaceChildren(h('h2', {}, 'Couldn’t check'), h('p.sub', {}, `No answer from GitHub (${e.message}). Are you online?`), h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'OK'));
-        focusFirst(root);
-      });
+        if (!u.latest || !u.newer) return say('You\u2019re up to date', `Version ${u.current} is the latest.`, okBtn());
+        const notes = u.notes ? h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--dim)', fontSize: '14px', maxHeight: '30vh', overflow: 'auto', margin: '0 0 14px' } }, u.notes.slice(0, 1500)) : null;
+        if (u.canInstall) {
+          root.replaceChildren(h('h2', {}, `Version ${u.latest} is out`), h('p.sub', {}, `You have ${u.current}.`), notes,
+            h('div.row3', { style: { gridTemplateColumns: '1fr 1fr', padding: 0 } },
+              h('button.btn.primary', { nav: true, onclick: () => install(u) }, 'Download and install'),
+              h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Not now')));
+          focusFirst(root);
+        } else {
+          say(`Version ${u.latest} is out`, INFO.platform === 'darwin'
+            ? 'This copy can\u2019t update itself: macOS is running it from a locked spot (that happens when it\u2019s opened straight from Downloads). Move G5 Darkroom into a folder of its own, open it from there, and updates will install themselves. Or get it from the release page.'
+            : 'Get it from the release page and put it in place of this one. Your Rolls and data folders stay as they are.',
+          h('button.btn.primary', { nav: true, onclick: () => g5.openExternal(u.url) }, 'Open the release page'));
+        }
+      }).catch((e) => say('Couldn\u2019t check', `No answer from GitHub (${e.message}). Are you online?`, okBtn()));
     },
   };
+}
+// a quiet look for updates once a day, on launch
+async function quietCheck() {
+  const day = new Date().toDateString();
+  if (SETTINGS.lastUpdateCheck === day) { if (SETTINGS.updateWaiting) markUpdate(SETTINGS.updateWaiting); return; }
+  try {
+    const u = await g5.checkUpdate();
+    SETTINGS.lastUpdateCheck = day;
+    SETTINGS.updateWaiting = u.newer ? u.latest : null;
+    saveSettings();
+    if (u.newer) { markUpdate(u.latest); toast(`G5 Darkroom ${u.latest} is out. Home \u2192 Updates to install it.`, 5000); }
+  } catch {}
+}
+function markUpdate(v) {
+  if (v && v.localeCompare(INFO.version, undefined, { numeric: true }) <= 0) { SETTINGS.updateWaiting = null; return; }
+  const b = [...document.querySelectorAll('.home .btn')].find((x) => x.textContent.startsWith('Updates'));
+  if (b) b.textContent = 'Update \u25CF';
 }
 function CreditsSheet() {
   const link = (t, u) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); g5.openExternal(u); } }, t);
@@ -906,4 +945,5 @@ let inputAction;
   };
   document.body.classList.toggle('compact', innerWidth <= 1280);
   go(Home());
+  quietCheck();
 })();
