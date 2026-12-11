@@ -18,6 +18,18 @@ export function cineon(lin) {
 }
 const MID = cineon(0.18);
 
+// cineon() as a table: linear 0..16 in steps of 1/4096 (code is past 1 by 16, so it clips)
+const CIN_STEPS = 4096, CIN_MAX = 16;
+const CIN = new Float32Array(CIN_STEPS * CIN_MAX + 2);
+for (let i = 0; i < CIN.length; i++) CIN[i] = cineon(i / CIN_STEPS);
+function cin(v) {
+  if (v <= 0) return CIN[0];
+  const x = v * CIN_STEPS;
+  if (x >= CIN_STEPS * CIN_MAX) return 1;
+  const i = x | 0;
+  return CIN[i] + (CIN[i + 1] - CIN[i]) * (x - i);
+}
+
 // The table file: "FOL1", a 4-byte hash, then 33^3 RGB bytes, red changing fastest.
 export function parseLut(buf) {
   const b = new Uint8Array(buf);
@@ -208,7 +220,7 @@ export function develop(img, stock, lut, o = {}) {
         gv *= halAmt;
         r += gv * tint[0]; g += gv * tint[1]; b += gv * tint[2];
       }
-      let cr = cineon(r), cg = cineon(g), cb = cineon(b);
+      let cr = cin(r), cg = cin(g), cb = cin(b);
       if (csc !== 1 || sh) {
         cr = MID + (cr - MID) * csc; cg = MID + (cg - MID) * csc; cb = MID + (cb - MID) * csc;
         if (sh) { cr -= sh * Math.max(0, MID - cr); cg -= sh * Math.max(0, MID - cg); cb -= sh * Math.max(0, MID - cb); }
@@ -229,62 +241,82 @@ function srgb(v) {
   return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
 }
 
-// Grain as M-Film draws it: a flat draw at every pixel spread into clumps, a field shared by
+// Grain as M-Film draws it: a flat draw at every point spread into clumps, a field shared by
 // the three colours and one of each colour's own (mono: one field), strongest in the mid tones.
+// The clumped fields are made once as tiles (a few prime sizes, so the four never line up and
+// nothing repeats you could see) and laid over the frame from a spot each frame picks.
+const TILE = [1009, 1013, 1019, 1021];
+const tiles = new Map();
+function grainTile(f, sigma) {
+  const key = `${f}|${sigma.toFixed(3)}`;
+  if (tiles.has(key)) return tiles.get(key);
+  const T = TILE[f];
+  const { k, r } = sigma >= 0.2 ? gaussKernel(sigma) : { k: new Float32Array([1]), r: 0 };
+  let ss = 0; for (let i = 0; i < k.length; i++) ss += k[i] * k[i];
+  const norm = 1 / ss;                       // back to the draw's own deviation after the spread
+  const a = new Float32Array(T * T), b = new Float32Array(T * T);
+  for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) a[y * T + x] = draw(0x6735, x, y, f);
+  for (let y = 0; y < T; y++) {
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += k[i + r] * a[row + ((x + i + T) % T)];
+      b[row + x] = s;
+    }
+  }
+  for (let y = 0; y < T; y++)
+    for (let x = 0; x < T; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += k[i + r] * b[((y + i + T) % T) * T + x];
+      a[y * T + x] = s * norm;
+    }
+  tiles.set(key, a);
+  while (tiles.size > 12) tiles.delete(tiles.keys().next().value);
+  return a;
+}
+
 function addGrain(out, w, h, stock, mult, o) {
   let amount = stock.grain * mult;
   if (amount <= 0) return;
   const fullW = o.fullWidth || w, fullShort = o.fullShort || Math.min(w, h);
-  const sigma = Math.min(4, (stock.grain_size * w) / fullShort);
+  const sigma = Math.round(Math.min(4, (stock.grain_size * w) / fullShort) * 50) / 50;
   const half = fullW / 2;
   if (w < half) amount *= w / half;                 // a small print averages the clumps away
   const strength = amount * 255 * 1.7320508;          // the flat draw's deviation is 1/sqrt 3
   const nf = stock.mono ? 1 : 4;
   const seed = (o.seed >>> 0) || 1;
-  const { k, r } = sigma >= 0.2 ? gaussKernel(sigma) : { k: new Float32Array([1]), r: 0 };
-  let ss = 0; for (let i = 0; i < k.length; i++) ss += k[i] * k[i];
-  const norm = 1 / ss;                                // back to the draw's own deviation after the spread
-  const STRIP = 64, rows = STRIP + 2 * r;
-  const noise = new Float32Array(rows * w), hb = new Float32Array(rows * w);
-  const fields = [];
-  for (let f = 0; f < nf; f++) fields.push(new Float32Array(STRIP * w));
-  for (let y0 = 0; y0 < h; y0 += STRIP) {
-    const sh = Math.min(STRIP, h - y0);
-    for (let f = 0; f < nf; f++) {
-      for (let ry = 0; ry < sh + 2 * r; ry++) {
-        const yy = y0 - r + ry;
-        for (let x = 0; x < w; x++) noise[ry * w + x] = draw(seed, x, yy, f);
+  const F = [], OX = [], OY = [];
+  for (let f = 0; f < nf; f++) {
+    F.push(grainTile(f, sigma));
+    OX.push((Math.imul(seed, 2654435761 + f * 40503) >>> 7) % TILE[f]);
+    OY.push((Math.imul(seed ^ 0x5bd1e995, 2246822519 + f * 9973) >>> 9) % TILE[f]);
+  }
+  const W = new Float32Array(256);
+  for (let l = 0; l < 256; l++) { const gi = l >> 5, gf = (l & 31) / 32; W[l] = strength * (GRAIN_W[gi] + (GRAIN_W[gi + 1] - GRAIN_W[gi]) * gf) / 256; }
+  const T0 = TILE[0], F0 = F[0];
+  if (nf === 1) {
+    for (let y = 0; y < h; y++) {
+      const r0 = ((y + OY[0]) % T0) * T0;
+      let x0 = OX[0] % T0, p = y * w * 4;
+      for (let x = 0; x < w; x++, p += 4) {
+        const d = F0[r0 + x0] * W[(out[p] * 54 + out[p + 1] * 183 + out[p + 2] * 19) >> 8];
+        out[p] += d; out[p + 1] += d; out[p + 2] += d;
+        if (++x0 === T0) x0 = 0;
       }
-      for (let ry = 0; ry < sh + 2 * r; ry++)
-        for (let x = 0; x < w; x++) {
-          let s = 0;
-          for (let i = -r; i <= r; i++) { const xx = x + i < 0 ? -(x + i) : x + i >= w ? 2 * w - 2 - (x + i) : x + i; s += k[i + r] * noise[ry * w + xx]; }
-          hb[ry * w + x] = s;
-        }
-      const F = fields[f];
-      for (let ry = 0; ry < sh; ry++)
-        for (let x = 0; x < w; x++) {
-          let s = 0;
-          for (let i = 0; i <= 2 * r; i++) s += k[i] * hb[(ry + i) * w + x];
-          F[ry * w + x] = s * norm;
-        }
     }
-    for (let ry = 0; ry < sh; ry++)
-      for (let x = 0; x < w; x++) {
-        const p = ((y0 + ry) * w + x) * 4, q = ry * w + x;
-        const l = (out[p] * 54 + out[p + 1] * 183 + out[p + 2] * 19) >> 8;
-        const gi = l >> 5, gf = (l & 31) / 32;
-        const wgt = (GRAIN_W[gi] + (GRAIN_W[gi + 1] - GRAIN_W[gi]) * gf) / 256;
-        const s = strength * wgt;
-        if (nf === 1) {
-          const d = fields[0][q] * s;
-          out[p] += d; out[p + 1] += d; out[p + 2] += d;
-        } else {
-          const k0 = fields[0][q] * 0.866;
-          out[p] += (k0 + fields[1][q] * 0.5) * s;
-          out[p + 1] += (k0 + fields[2][q] * 0.5) * s;
-          out[p + 2] += (k0 + fields[3][q] * 0.5) * s;
-        }
-      }
+    return;
+  }
+  const [T1, T2, T3] = [TILE[1], TILE[2], TILE[3]], [F1, F2, F3] = [F[1], F[2], F[3]];
+  for (let y = 0; y < h; y++) {
+    const r0 = ((y + OY[0]) % T0) * T0, r1 = ((y + OY[1]) % T1) * T1, r2 = ((y + OY[2]) % T2) * T2, r3 = ((y + OY[3]) % T3) * T3;
+    let x0 = OX[0], x1 = OX[1], x2 = OX[2], x3 = OX[3], p = y * w * 4;
+    for (let x = 0; x < w; x++, p += 4) {
+      const s = W[(out[p] * 54 + out[p + 1] * 183 + out[p + 2] * 19) >> 8];
+      const k0 = F0[r0 + x0] * 0.866;
+      out[p] += (k0 + F1[r1 + x1] * 0.5) * s;
+      out[p + 1] += (k0 + F2[r2 + x2] * 0.5) * s;
+      out[p + 2] += (k0 + F3[r3 + x3] * 0.5) * s;
+      if (++x0 === T0) x0 = 0; if (++x1 === T1) x1 = 0; if (++x2 === T2) x2 = 0; if (++x3 === T3) x3 = 0;
+    }
   }
 }

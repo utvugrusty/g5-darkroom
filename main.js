@@ -96,7 +96,7 @@ async function scanCards() {
     const dcim = path.join(root, 'DCIM');
     if (!fs.existsSync(dcim)) continue;
     const files = (await listRaw(dcim)).sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
-    for (const f of files) f.imported = !!done[importKey(f)];
+    for (const f of files) { f.importedIn = done[importKey(f)] || null; f.imported = !!f.importedIn; }
     cards.push({ root, name: path.basename(root) || root, files });
   }
   return cards;
@@ -181,7 +181,7 @@ app.whenReady().then(() => {
     }
     return out.sort((a, b) => b.mtime - a.mtime);
   });
-  ipcMain.handle('roll:save', (e, dir, roll) => writeJSON(path.join(dir, 'roll.json'), roll));
+  ipcMain.handle('roll:save', (e, dir, roll) => { if (fs.existsSync(dir)) writeJSON(path.join(dir, 'roll.json'), roll); });
   ipcMain.handle('roll:path', (e, dir, f) => rollPath(dir, f));
   // make a roll: files from a card are copied into it; files from a folder stay where they are
   ipcMain.handle('roll:new', async (e, meta, files, copy) => {
@@ -207,6 +207,19 @@ app.whenReady().then(() => {
     roll.frames = frames;
     writeJSON(path.join(dir, 'roll.json'), roll);
     return { dir, roll };
+  });
+  // delete a roll: to the Trash if the drive has one, and its photos can come in from the card again
+  ipcMain.handle('roll:delete', async (e, dir) => {
+    const full = path.resolve(dir);
+    if (path.dirname(full) !== path.resolve(ROLLS)) throw new Error('That isn\'t a roll folder.');
+    const roll = readJSON(path.join(full, 'roll.json'), null);
+    if (roll) {
+      const done = readJSON(path.join(DATA, 'imported.json'), {});
+      for (const k of Object.keys(done)) if (done[k] === roll.name) delete done[k];
+      writeJSON(path.join(DATA, 'imported.json'), done);
+    }
+    try { await shell.trashItem(full); return 'trash'; }
+    catch { await fsp.rm(full, { recursive: true, force: true }); return 'deleted'; }
   });
   ipcMain.handle('open', (e, p) => shell.openPath(p));
   ipcMain.handle('openExternal', (e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });

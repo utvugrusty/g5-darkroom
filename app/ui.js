@@ -96,12 +96,14 @@ function navMove(dir) {
     const b = e.getBoundingClientRect();
     const bx = b.left + b.width / 2, by = b.top + b.height / 2;
     const dx = bx - ax, dy = by - ay;
+    // how far apart side to side: nothing if they overlap, so a wide button right below is the one you get
+    const gapX = Math.max(0, b.left - a.right, a.left - b.right), gapY = Math.max(0, b.top - a.bottom, a.top - b.bottom);
     let main, side;
-    if (dir === 'left') { main = -dx; side = Math.abs(dy); if (b.right > a.left + 2) continue; }
-    else if (dir === 'right') { main = dx; side = Math.abs(dy); if (b.left < a.right - 2) continue; }
-    else if (dir === 'up') { main = -dy; side = Math.abs(dx); if (b.bottom > a.top + 2) continue; }
-    else { main = dy; side = Math.abs(dx); if (b.top < a.bottom - 2) continue; }
-    const d = main + side * 2.2;
+    if (dir === 'left') { main = a.left - b.right; side = gapY * 3 + Math.abs(b.top - a.top) * 0.1; if (b.right > a.left + 2) continue; }
+    else if (dir === 'right') { main = b.left - a.right; side = gapY * 3 + Math.abs(b.top - a.top) * 0.1; if (b.left < a.right - 2) continue; }
+    else if (dir === 'up') { main = a.top - b.bottom; side = gapX * 3 + Math.abs(b.left - a.left) * 0.1; if (b.bottom > a.top + 2) continue; }
+    else { main = b.top - a.bottom; side = gapX * 3 + Math.abs(b.left - a.left) * 0.1; if (b.top < a.bottom - 2) continue; }
+    const d = Math.max(0, main) + side;
     if (d < bd) { bd = d; best = e; }
   }
   if (best) setFocus(best);
@@ -166,14 +168,26 @@ function Home() {
           h('button.btn.small', { nav: true, onclick: () => openOverlay(CreditsSheet()) }, 'Credits')))));
       g5.rolls().then((r) => {
         rolls = r;
-        recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }) => h('button.rollrow', { nav: true, onclick: () => openRoll(dir, roll) },
+        recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }) => h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll) },
           h('span.n', {}, roll.name), h(`span.t${roll.mode === 'larp' ? '.larp' : ''}`, {}, roll.mode === 'larp' ? 'LarpLab' : 'Grain Lab'),
           h('span.m', {}, `${byKey(roll.stock).short} · ${roll.frames ? roll.frames.length : 0} frames · ${new Date(roll.created).toLocaleDateString()}`))) :
           [h('div.empty', {}, 'No rolls yet. Pick a mode to bring one in.')]));
       });
     },
-    hints: () => [['dpad', 'Move', null], ['a', 'Open'], '|', ['menu', 'Quit', 'menu']],
-    actions(a) { if (a === 'menu') { g5.quit(); return; } return false; },
+    hints: () => [['dpad', 'Move', null], ['a', 'Open'], '|', ['menu', 'Menu', 'menu']],
+    actions(a) {
+      if (a === 'menu') {
+        const dir = screenEl.querySelector('.rollrow.focus')?.dataset.dir;
+        const hit = dir && rolls.find((x) => x.dir === dir);
+        openOverlay(Menu('G5 Darkroom', [
+          ...(hit ? [[`Open ${hit.roll.name}`, () => openRoll(hit.dir, hit.roll)], [`Delete ${hit.roll.name}\u2026`, () => deleteRoll(hit.dir, hit.roll, () => go(Home()))]] : []),
+          ['Open the Rolls folder', () => g5.open(INFO.rolls)],
+          ['Quit', () => g5.quit()],
+        ]));
+        return;
+      }
+      return false;
+    },
   };
 }
 function openRoll(dir, roll) {
@@ -207,15 +221,25 @@ function Importer(mode, film) {
     for (const c of cards) {
       const ds = days.filter((d) => d.key.startsWith(c.root + '|'));
       body.append(h('div.card', {}, h('div.ttl', {}, c.name, h('span', {}, `${c.files.length} RAW files`)),
-        ...ds.map((d) => h(`button.day${picked.has(d.key) ? '.on' : ''}${d.fresh ? '' : '.none'}`, { nav: true, onclick: () => { if (!d.fresh) return; picked.has(d.key) ? picked.delete(d.key) : picked.add(d.key); paintKeep(); } },
-          h('span', {}, d.label), h('span.c', {}, larp ? `${d.fresh} new exposures` : `${d.fresh} new${d.files.length > d.fresh ? ` · ${d.files.length - d.fresh} already in` : ''}`),
+        ...ds.map((d) => h(`button.day${picked.has(d.key) ? '.on' : ''}${d.fresh || picked.has(d.key) ? '' : '.none'}`, { nav: true, onclick: () => { picked.has(d.key) ? picked.delete(d.key) : picked.add(d.key); paintKeep(); } },
+          h('span', {}, d.label), h('span.c', {}, dayNote(d)),
           h('span.box', {}, picked.has(d.key) ? '✓' : '')))));
     }
-    const n = days.filter((d) => picked.has(d.key)).reduce((s, d) => s + d.fresh, 0);
+    const n = chosen().length;
     body.append(h('div.row3', { style: { gridTemplateColumns: '2fr 1fr 1fr', padding: 0 } },
-      h('button.btn.primary', { nav: true, class: 'btn primary want', disabled: !n, onclick: () => n && importCard() }, n ? `Bring in ${n} ${larp ? 'exposures' : 'photos'}` : 'Nothing new picked'),
+      h('button.btn.primary', { nav: true, class: 'btn primary want', disabled: !n, onclick: () => n && importCard() }, n ? `Bring in ${n} ${larp ? 'exposures' : 'photos'}` : 'Pick a day'),
       h('button.btn', { nav: true, onclick: importFolder }, 'Use a folder'),
       h('button.btn', { nav: true, onclick: scan }, 'Look again')));
+  }
+  // a day with new photos brings in just the new ones; a day that's all in already brings them all in again
+  const take = (d) => (d.fresh ? d.files.filter((f) => !f.imported) : d.files);
+  const chosen = () => days.filter((d) => picked.has(d.key)).flatMap(take).sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
+  function dayNote(d) {
+    const rolls = [...new Set(d.files.filter((f) => f.importedIn).map((f) => f.importedIn))];
+    const where = rolls.length ? ` in ${rolls.slice(0, 2).join(', ')}${rolls.length > 2 ? '\u2026' : ''}` : '';
+    if (!d.fresh) return picked.has(d.key) ? `all ${d.files.length} again (already${where})` : `${d.files.length} already${where}`;
+    if (larp) return `${d.fresh} new exposures`;
+    return `${d.fresh} new${d.files.length > d.fresh ? ` \u00B7 ${d.files.length - d.fresh} already${where}` : ''}`;
   }
   function paintKeep() { const i = [...body.querySelectorAll('[data-nav]')].indexOf(body.querySelector('.focus')); paint(); const all = body.querySelectorAll('[data-nav]'); setFocus(all[Math.max(0, i)]); }
   async function scan() { cards = null; paint(); cards = await g5.cards(); group(); paint(); focusFirst(body); }
@@ -233,8 +257,7 @@ function Importer(mode, film) {
     } catch (e) { off(); closeOverlay(); toast('Import failed: ' + e.message, 5000); }
   }
   function importCard() {
-    const files = days.filter((d) => picked.has(d.key)).flatMap((d) => d.files.filter((f) => !f.imported)).sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
-    make(files, true);
+    make(chosen(), true);
   }
   async function importFolder() {
     const r = await g5.pickFolder();
@@ -248,7 +271,7 @@ function Importer(mode, film) {
       body = h('div');
       root.append(h('div.pageform', {}, h('h1', {}, larp ? 'What did you shoot?' : 'Bring in a roll'),
         h('p.sub', {}, larp ? `Film loaded: ${byKey(film.stock).brand} ${byKey(film.stock).name}${film.push ? `, ${fmtPush(film.push).toLowerCase()}` : ''}. Pick the days to develop. You won't see them until they come out of the tank.`
-          : 'New photos on your card, by the day they were taken. Ones you already brought in are left out. Photos from a card are copied into the roll; photos from a folder stay where they are.'),
+          : 'Photos on your card, by the day they were taken. Days with new photos are picked for you. A day that\u2019s already in a roll can still be picked to bring it in again. Photos from a card are copied into the roll; photos from a folder stay where they are.'),
         body));
       scan();
     },
@@ -434,15 +457,17 @@ function GrainLab(dir, roll) {
       const out = `${dir}${SEP}Developed`;
       let n = 0;
       try {
-        for (const [f, i] of todo) {
-          const r = await lab.developFull(framePath(dir, f), roll, f, stock());
+        const st = stock(), t0 = performance.now();
+        await lab.runLanes(todo, async ([f, i], lane) => {
+          const r = await lab.developFull(framePath(dir, f), roll, f, st, {}, lane);
           const when = r.meta.timestamp && +r.meta.timestamp > 0 ? r.meta.timestamp : f.time;
-          let c = render.finish(lab.toCanvas(r), f, i, roll, stock(), when);
+          let c = render.finish(lab.toCanvas(r), f, i, roll, st, when);
           c = sized(c);
           const base = f.name.replace(/\.[^.]+$/, '');
-          await g5.writeFile(`${out}${SEP}${base} ${stock().short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
-          prog.set(++n / todo.length, `${n} of ${todo.length}`);
-        }
+          await g5.writeFile(`${out}${SEP}${base} ${st.short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
+          n++;
+          prog.set(n / todo.length, `${n} of ${todo.length}${eta(t0, n, todo.length)}`);
+        });
         closeOverlay();
         openOverlay(Confirm('Developed', `${n} frames are in ${roll.name}/Developed.`, 'Show the folder', () => g5.open(out), 'Done'));
       } catch (e) { closeOverlay(); toast('Developing stopped: ' + e.message, 6000); }
@@ -495,6 +520,7 @@ function GrainLab(dir, roll) {
           [`Scan style: ${{ neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[roll.scan || 'neutral']}`, () => openOverlay(Picker('Scan style', [['neutral', 'Neutral'], ['warm', 'Warm & soft'], ['cool', 'Cool & crisp']], roll.scan || 'neutral', (s) => { roll.scan = s; changed(); }))],
           ['Settings', () => openOverlay(SettingsSheet())],
           ['Home', () => go(Home())],
+          [`Delete ${roll.name}\u2026`, () => deleteRoll(dir, roll, () => { clearTimeout(saveT); current.leave = null; go(Home()); })],
         ]));
         return;
       }
@@ -504,6 +530,11 @@ function GrainLab(dir, roll) {
     },
   };
 }
+function eta(t0, n, total) {
+  if (n < 2 || n >= total) return '';
+  const left = ((performance.now() - t0) / n) * (total - n) / 1000;
+  return left < 60 ? ` \u00B7 under a minute left` : ` \u00B7 about ${Math.round(left / 60)} min left`;
+}
 function sized(c) {
   const max = SETTINGS.size === 'web' ? 2048 : 0;
   if (!max || Math.max(c.width, c.height) <= max) return c;
@@ -511,6 +542,22 @@ function sized(c) {
   const o = new OffscreenCanvas(Math.round(c.width * s), Math.round(c.height * s));
   const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, o.width, o.height);
   return o;
+}
+
+// ---------- deleting a roll
+function deleteRoll(dir, roll, after) {
+  const n = roll.frames ? roll.frames.length : 0;
+  const copied = (roll.frames || []).some((f) => !/^([a-zA-Z]:[\\/]|\/)/.test(f.file));
+  openOverlay(Confirm(`Delete ${roll.name}?`, copied
+    ? `This moves the roll to the Trash: the ${n} RAW copies in it and anything developed from it. The photos on your card aren\u2019t touched, and they can be brought in again.`
+    : `This moves the roll and anything developed from it to the Trash. The ${n} photos in the folder you brought them in from aren\u2019t touched.`,
+  'Delete roll', async () => {
+    try {
+      const how = await g5.deleteRoll(dir);
+      toast(how === 'trash' ? `${roll.name} is in the Trash.` : `${roll.name} is deleted.`);
+      after();
+    } catch (e) { toast('Couldn\u2019t delete it: ' + e.message, 5000); }
+  }));
 }
 
 // ---------- sheets that open over things
@@ -794,14 +841,15 @@ function LarpResults(dir, roll) {
       let done = 0;
       const total = (what !== 'sheets' ? frames.length : 0) + (what !== 'frames' ? 1 : 0);
       if (what !== 'sheets') {
-        for (let i = 0; i < frames.length; i++) {
-          const f = frames[i];
-          const r = await lab.developFull(framePath(dir, f), roll, f, s);
+        const t0 = performance.now();
+        await lab.runLanes(frames.map((f, i) => [f, i]), async ([f, i], lane) => {
+          const r = await lab.developFull(framePath(dir, f), roll, f, s, {}, lane);
           let c = render.finish(lab.toCanvas(r), f, i, { ...roll, border: 'strip' }, s, roll.date ? f.taken || f.time : null);
           c = sized(c);
           await g5.writeFile(`${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
-          prog.set(++done / total, `Frame ${i + 1} of ${frames.length}`);
-        }
+          done++;
+          prog.set(done / total, `${done} of ${frames.length} frames${eta(t0, done, frames.length)}`);
+        });
       }
       if (what !== 'frames') {
         prog.set(done / total, 'Contact sheets');
@@ -826,6 +874,7 @@ function LarpResults(dir, roll) {
           ['Just the frames, on film strips', () => exportRoll('frames')],
           ['Just the contact sheets', () => exportRoll('sheets')],
           ['Home', () => go(Home())],
+          [`Delete ${roll.name}\u2026`, () => deleteRoll(dir, roll, () => go(Home()))],
         ]));
         return;
       }

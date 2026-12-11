@@ -58,16 +58,16 @@ export function decodePreview(file, daylight) {
     } finally { raw.dispose(); }
   });
 }
-// frame for export: every pixel
+// frame for export: every pixel. Not queued: exports run a few of these side by side.
 export function decodeFull(file, daylight) {
-  return serial(async () => {
+  return (async () => {
     const raw = await openRaw(file, decodeSettings(false, daylight));
     try {
       const meta = await raw.metadata();
       const id = await raw.imageData();
       return { meta, img: { width: id.width, height: id.height, data: id.data } };
     } finally { raw.dispose(); }
-  });
+  })();
 }
 // the camera's own little JPEG, for the filmstrip
 export function thumbnail(file) {
@@ -85,12 +85,31 @@ export function thumbnail(file) {
 export const metaFor = (file) => metas.get(file);
 
 // ---- developing
-const worker = new Worker(new URL('./engine/worker.js', import.meta.url), { type: 'module' });
+// one worker for what's on screen, and a few more so an export develops frames side by side
+export const LANES = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 3)));
 let nextId = 1;
 const pending = new Map();
-worker.onmessage = ({ data }) => { const p = pending.get(data.id); if (p) { pending.delete(data.id); p(data); } };
-function ask(msg, transfer) {
-  return new Promise((res) => { const id = nextId++; pending.set(id, res); worker.postMessage({ ...msg, id }, transfer || []); });
+const workers = [];
+for (let i = 0; i <= LANES; i++) {
+  const w = new Worker(new URL('./engine/worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = ({ data }) => { const p = pending.get(data.id); if (p) { pending.delete(data.id); p(data); } };
+  workers.push(w);
+}
+function ask(msg, transfer, lane = 0) {
+  return new Promise((res) => { const id = nextId++; pending.set(id, res); workers[lane].postMessage({ ...msg, id }, transfer || []); });
+}
+
+// run job(item) over items, LANES at a time, each lane with its own worker; stops at the first error
+export async function runLanes(items, job) {
+  let next = 0, failed = null;
+  const lane = async (l) => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try { await job(items[i], l + 1, i); } catch (e) { failed = failed || e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LANES, items.length) }, (_, l) => lane(l)));
+  if (failed) throw failed;
 }
 
 // white balance: 'shot' = the camera's; 'film' = fixed at the stock's own balance (daylight or tungsten);
@@ -119,10 +138,10 @@ export async function developPreview(file, roll, frame, stock, extra = {}) {
   return { ...r, meta: pv.meta };
 }
 
-export async function developFull(file, roll, frame, stock, extra = {}) {
+export async function developFull(file, roll, frame, stock, extra = {}, lane = 1) {
   const { meta, img } = await decodeFull(file, wbDaylight(roll.wb));
   const opts = devOpts(roll, frame, stock, meta, extra);
-  const r = await ask({ stock, opts, img }, [img.data.buffer]);
+  const r = await ask({ stock, opts, img }, [img.data.buffer], lane);
   if (r.error) throw new Error(r.error);
   return { ...r, meta };
 }

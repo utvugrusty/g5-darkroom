@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('g5', {
   saveRoll: call('roll:save'),
   rollPath: call('roll:path'),
   newRoll: call('roll:new'),
+  deleteRoll: call('roll:delete'),
   open: call('open'),
   openExternal: call('openExternal'),
   checkUpdate: call('update:check'),
