@@ -227,7 +227,7 @@ export async function contactSheets(count, load, stock, roll, info = [], small =
   const inner = PAPER_W - margin * 2;
   const cellH = Math.floor(inner / (cols * 1.5 + (cols + 1) * (MM.gap / MM.frame)) * 0.97);
   const stripH = Math.round(MM.film * cellH / MM.frame);
-  const head = 560, space = Math.round(stripH * 0.13), foot = 380;
+  const head = 560, space = Math.round(stripH * 0.13), foot = 460;
   const H = margin + head + rows * stripH + (rows - 1) * space + foot;
   const pages = Math.ceil(count / 36);
   const title = `${stock.brand} ${stock.name}`.trim();
@@ -268,9 +268,9 @@ export async function contactSheets(count, load, stock, roll, info = [], small =
       g.restore();
     }
     g.fillStyle = '#8f887d';
-    g.font = '400 64px Inter, ui-sans-serif, system-ui, sans-serif';
+    g.font = '500 120px Inter, ui-sans-serif, system-ui, sans-serif';
     g.textAlign = 'right';
-    g.fillText('Developed in Larproom', PAPER_W - margin * 0.6, H - margin * 0.45);
+    g.fillText('Developed in Larproom', PAPER_W - margin, H - margin * 0.4);
     g.textAlign = 'left';
     // and the small copy for sharing
     const k = small / PAPER_W;

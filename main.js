@@ -136,7 +136,7 @@ function newRoll(meta) {
 }
 
 // ---- updating from GitHub Releases: download the new app next to the data, swap it in after quitting
-const ASSET_END = { darwin: '-mac.zip', win32: '-windows-portable.exe', linux: '-steamdeck.AppImage' };
+const ASSET_END = { darwin: '-mac.zip', win32: '-windows-portable.exe', linux: '-linux.AppImage' };
 function newer(a, b) {
   const pa = String(a || '').split('.').map(Number), pb = String(b || '').split('.').map(Number);
   for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
@@ -157,6 +157,48 @@ function updateTarget() {
   return null;
 }
 const updDir = () => path.join(DATA, 'update');
+// on a flash drive, one folder runs everywhere: each Update also refreshes the other computers' apps that sit next to this one
+const COMPANIONS = [
+  { end: '-windows-portable.exe', file: 'Larproom (Windows).exe', not: 'win32' },
+  { end: '-linux.AppImage', file: 'Larproom (Linux).AppImage', not: 'linux' },
+];
+let lastRelease = null;
+async function fetchTo(url, file, progress) {
+  if (!/^https:\/\/github\.com\/utvugrusty\/(larproom|g5-darkroom)\/releases\/download\//.test(url)) throw new Error('That download isn\'t from Larproom\'s releases.');
+  const r = await net.fetch(url, { headers: { 'User-Agent': 'Larproom' } });
+  if (!r.ok) throw new Error(`Download failed (${r.status})`);
+  const total = +r.headers.get('content-length') || 0;
+  const out = fs.createWriteStream(file);
+  let got = 0, last = 0;
+  const reader = r.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (!out.write(value)) await new Promise((res) => out.once('drain', res));
+    if (got - last > 1 << 20) { last = got; progress(got, total); }
+  }
+  await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+  if (total && got !== total) throw new Error('The download was cut short. Try again.');
+  return got;
+}
+async function updateCompanions(progress) {
+  if (!portable || !lastRelease) return [];
+  const done = [];
+  for (const c of COMPANIONS) {
+    if (process.platform === c.not) continue;
+    const a = (lastRelease.assets || []).find((x) => x.name.endsWith(c.end));
+    if (!a) continue;
+    const dest = path.join(HOME, c.file), tmp = dest + '.download';
+    try {
+      await fetchTo(a.browser_download_url, tmp, (g, t) => progress(g, t || a.size, c.file));
+      await fsp.chmod(tmp, 0o755).catch(() => {});
+      await fsp.rename(tmp, dest);
+      done.push(c.file);
+    } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); }
+  }
+  return done;
+}
 let staged = null;     // path of the new app, ready to swap in
 async function downloadUpdate(asset, progress) {
   if (!/^https:\/\/github\.com\/utvugrusty\/(larproom|g5-darkroom)\/releases\/download\//.test(asset.url)) throw new Error('That download isn\'t from Larproom\'s releases.');
@@ -379,12 +421,17 @@ app.whenReady().then(() => {
     if (r.status === 404) return { latest: null, current: app.getVersion() };   // nothing released yet
     if (!r.ok) throw new Error(`GitHub said ${r.status}`);
     const j = await r.json();
+    lastRelease = j;
     const latest = String(j.tag_name || '').replace(/^v/, '');
     const asset = (j.assets || []).find((a) => a.name.endsWith(ASSET_END[process.platform] || '\0'));
     return { latest, current: app.getVersion(), newer: newer(latest, app.getVersion()), url: j.html_url, notes: j.body || '',
       asset: asset ? { url: asset.browser_download_url, name: asset.name, size: asset.size } : null, canInstall: !!asset && !!updateTarget() };
   });
-  ipcMain.handle('update:download', (e, asset) => downloadUpdate(asset, (done, of) => e.sender.send('progress', { what: 'update', done, of })));
+  ipcMain.handle('update:download', async (e, asset) => {
+    await downloadUpdate(asset, (done, of) => e.sender.send('progress', { what: 'update', done, of }));
+    await updateCompanions((done, of, name) => e.sender.send('progress', { what: 'update', done, of, name }));
+    return true;
+  });
   ipcMain.handle('update:install', () => installUpdate());
   ipcMain.handle('quit', () => app.quit());
 

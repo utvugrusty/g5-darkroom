@@ -1,6 +1,6 @@
 # Credits
 
-**Larproom** by Will Baptist. Free software under the GNU General Public License v2 (see LICENSE).
+**Larproom** by Media.G5. Free software under the GNU General Public License v2 (see LICENSE).
 
 - **M-Film** (https://github.com/HNGSeries/mfilm-canon-film-simulation), GPL-2.0: the 68 film stocks,
   their colour tables (`app/films/luts`, built with M-Film's own tools), and the darkroom maths in

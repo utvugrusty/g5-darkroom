@@ -1,9 +1,9 @@
 {
   "name": "g5-darkroom",
   "productName": "Larproom",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Film simulation darkroom for RAW photos, built on M-Film's film stocks. Edit with film, or shoot blind.",
-  "author": "Will Baptist",
+  "author": "Media.G5",
   "license": "GPL-2.0-only",
   "main": "main.js",
   "scripts": {
@@ -34,6 +34,6 @@
     },
     "win": { "target": "portable", "artifactName": "Larproom-${version}-windows.${ext}" },
     "portable": { "artifactName": "Larproom-${version}-windows-portable.exe" },
-    "linux": { "target": "AppImage", "category": "Graphics", "artifactName": "Larproom-${version}-steamdeck.${ext}" }
+    "linux": { "target": "AppImage", "category": "Graphics", "artifactName": "Larproom-${version}-linux.${ext}" }
   }
 }
