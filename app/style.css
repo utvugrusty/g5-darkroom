@@ -157,3 +157,78 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .bigview canvas { width: auto; height: auto; max-width: calc(100vw - 60px); max-height: calc(100vh - 60px); }
 .credits p { color: var(--dim); line-height: 1.5; font-size: 14px; }
 .credits a { color: var(--amber); }
+
+/* ---- canisters */
+.can-img { display: block; flex: 0 0 auto; height: 100%; width: auto; image-rendering: auto; pointer-events: none; }
+.shelf { padding-top: 7px; padding-bottom: 7px; }
+.chip { width: auto; min-width: 128px; flex-direction: row; align-items: center; gap: 8px; padding: 5px 10px 5px 5px; }
+.chip .can-img { height: 58px; }
+.chip .tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.stockgrid .chip { height: 84px; }
+.stockgrid .chip .can-img { height: 70px; }
+.stockgrid .chip .pinned { top: 8px; }
+.can .can-img.large { height: 120px; }
+.stockcard .top { display: flex; align-items: center; gap: 12px; }
+.stockcard .can-img.incard { height: 92px; }
+
+/* ---- motion: quick, small, and out of the way of the picture */
+:root { --ease: cubic-bezier(0.2, 0.8, 0.2, 1); --spring: cubic-bezier(0.3, 1.5, 0.5, 1); }
+button, .set, .thumb, .chip, .hint, .rollrow, .item, .day, .loadrow, .btn { transition: transform 0.14s var(--ease), background-color 0.16s, border-color 0.16s, box-shadow 0.16s, color 0.16s, opacity 0.16s; }
+button:active, .pressed { transform: scale(0.96) !important; }
+[data-nav].focus { animation: ring 0.22s var(--ease); }
+@keyframes ring { from { box-shadow: 0 0 0 7px transparent; } to { box-shadow: 0 0 0 3px var(--accent); } }
+.mode.focus { transform: translateY(-3px); }
+.mode::before { transition: opacity 0.3s; }
+.mode.focus::before, .mode:hover::before { opacity: 0.85; }
+.chip:hover, .thumb:hover { background-color: #26211c; }
+.chip.cur .can-img { animation: canPick 0.32s var(--spring); }
+@keyframes canPick { 0% { transform: translateY(0) rotate(0); } 40% { transform: translateY(-5px) rotate(-4deg); } 100% { transform: none; } }
+.thumb.cur { transform: translateY(-2px); }
+
+#screen.enter > * { animation: screenIn 0.26s var(--ease); }
+@keyframes screenIn { from { opacity: 0; transform: translateY(10px); } }
+#overlays > .ov, .bigview { animation: fadeIn 0.16s ease-out; }
+#overlays > .ov > *, .bigview > canvas { animation: popIn 0.22s var(--ease); }
+#overlays > .out { animation: fadeOut 0.15s ease-in forwards; pointer-events: none; }
+#overlays > .out > * { animation: popOut 0.15s ease-in forwards; }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes popIn { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
+@keyframes popOut { to { opacity: 0; transform: scale(0.97); } }
+
+.hint.fire { animation: hintFire 0.35s ease-out; }
+.hint.fire .key { animation: keyFire 0.35s ease-out; }
+@keyframes hintFire { 0% { background: var(--bg3); color: var(--text); } 100% { background: transparent; } }
+@keyframes keyFire { 0% { transform: scale(0.86); box-shadow: 0 0 0 3px var(--accent); } 100% { transform: none; box-shadow: 0 0 0 0 transparent; } }
+
+.view canvas.ghost { pointer-events: none; opacity: 0; }
+.view canvas.ghost.go { transition: opacity 0.22s ease-out; }
+.view .busy { transition: opacity 0.2s; }
+.view .badge { transition: color 0.2s; }
+
+.stockcard.swap .can-img { animation: canIn 0.36s var(--spring); }
+.stockcard.swap .n, .stockcard.swap .b, .stockcard.swap .d { animation: textIn 0.3s var(--ease); }
+.can .can-img.swap { animation: canIn 0.36s var(--spring); }
+@keyframes canIn { from { opacity: 0; transform: translateX(-14px) rotate(-8deg); } }
+@keyframes textIn { from { opacity: 0; transform: translateX(8px); } }
+
+.wheel .slot { animation: slotOut 0.26s var(--spring) backwards; transition: transform 0.14s var(--ease), background-color 0.14s, border-color 0.14s; }
+.wheel .slot.sel { transform: scale(1.09); }
+.wheel .hub { animation: popIn 0.2s var(--ease); }
+@keyframes slotOut { from { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.4); } }
+
+.results .rise { animation: rise 0.4s var(--ease) backwards; }
+.results .hit { transition: box-shadow 0.16s, background-color 0.16s; }
+.results .hit:hover { background: #ffffff12; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+
+#toast { transform: translate(-50%, 10px); transition: opacity 0.2s, transform 0.25s var(--ease); }
+#toast.on { transform: translate(-50%, 0); }
+.bar i { transition: width 0.25s var(--ease); }
+.day .box { transition: background-color 0.15s, border-color 0.15s, transform 0.18s var(--spring); }
+.day.on .box { animation: tick 0.25s var(--spring); }
+@keyframes tick { 0% { transform: scale(0.6); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; }
+}

@@ -108,3 +108,14 @@ const PAD = { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', lt: 'LT', rt: 
 const KBD = { a: 'Enter', b: 'Esc', x: 'Space', y: 'Tab', lb: 'Q', rb: 'E', lt: 'Z', rt: 'C', menu: 'M', view: 'G', r3: 'F', dpad: '←↑→↓', updown: '↑↓', leftright: '←→', trig: 'Z C', bumpers: 'Q E' };
 export function glyph(b) { return (kind === 'pad' ? PAD : KBD)[b] || b; }
 export const isFace = (b) => kind === 'pad' && ['a', 'b', 'x', 'y'].includes(b);
+
+// ---- a little rumble, only when you're on a controller (and it can); never stacks into a buzz
+let rumbleAt = 0;
+export function rumble(weak, strong = 0, ms = 30) {
+  if (kind !== 'pad') return;
+  const now = performance.now();
+  if (now - rumbleAt < 25) return;
+  rumbleAt = now;
+  const v = pad()?.vibrationActuator;
+  if (v && v.playEffect) v.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong }).catch(() => {});
+}

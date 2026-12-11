@@ -2,6 +2,7 @@
 import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
+import { canImg } from './icons.js';
 
 // ---------- little helpers
 function h(tag, attrs = {}, ...kids) {
@@ -11,7 +12,7 @@ function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'style' && typeof v === 'object') for (const [p, x] of Object.entries(v)) { if (p.startsWith('--')) el.style.setProperty(p, x); else el.style[p] = x; }
     else if (k === 'nav') el.dataset.nav = '';
     else el.setAttribute(k, v === true ? '' : v);
   }
@@ -30,10 +31,19 @@ const dayText = (t) => new Date(t).toLocaleDateString(undefined, { weekday: 'sho
 // ---------- app state
 let INFO, SETTINGS, STOCKS, SEP = '/';
 const byKey = (k) => STOCKS.find((s) => s.key === k) || STOCKS[0];
-const swatches = new Map();
-async function swatch(stock) { if (!swatches.has(stock.key)) swatches.set(stock.key, await lab.chipColours(stock)); return swatches.get(stock.key); }
 function saveSettings() { g5.setSettings(SETTINGS); }
 function framePath(dir, f) { return /^([a-zA-Z]:[\\/]|\/)/.test(f.file) ? f.file : dir + SEP + f.file.split('/').join(SEP); }
+
+// ---------- motion
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function replay(el, cls) { if (!el || REDUCED) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function pressFx(el) { if (!el) return; el.classList.add('pressed'); setTimeout(() => el.classList.remove('pressed'), 130); }
+// light up the hint for whatever was just pressed
+const HINT_FOR = { up: ['dpad', 'updown'], down: ['dpad', 'updown'], left: ['dpad', 'leftright'], right: ['dpad', 'leftright'], adjust: ['trig'], lb: ['bumpers'], rb: ['bumpers'], peek: ['x'], wheel: ['y'] };
+function flashHint(a) {
+  const want = HINT_FOR[a] || [a];
+  hintsEl.querySelectorAll('.hint').forEach((b) => { if (want.includes(b.dataset.b) || b.dataset.act === a) replay(b, 'fire'); });
+}
 
 // ---------- screens and overlays
 let current = null;          // { actions(a, v), hints(), leave() }
@@ -45,6 +55,7 @@ function go(scr) {
   screenEl.replaceChildren();
   document.body.classList.toggle('larp', !!scr.larp);
   scr.mount(screenEl);
+  replay(screenEl, 'enter');
   setTop(scr.title || []);
   paintHints();
   focusFirst(screenEl);
@@ -67,7 +78,8 @@ function openOverlay(ov) {
 function closeOverlay() {
   const ov = stack.pop();
   if (!ov) return;
-  ov.el.remove();
+  if (REDUCED) ov.el.remove();
+  else { ov.el.classList.add('out'); setTimeout(() => ov.el.remove(), 150); }
   if (ov.closed) ov.closed();
   paintHints();
 }
@@ -81,7 +93,7 @@ function focusFirst(root) {
 function setFocus(el) {
   const root = activeRoot();
   root.querySelectorAll('[data-nav].focus').forEach((e) => e.classList.remove('focus'));
-  if (el) { el.classList.add('focus'); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  if (el) { el.classList.add('focus'); el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' }); }
 }
 function navMove(dir) {
   const root = activeRoot();
@@ -108,10 +120,11 @@ function navMove(dir) {
   }
   if (best) setFocus(best);
 }
-function navPress() { const f = activeRoot().querySelector('[data-nav].focus'); if (f) f.click(); }
+function navPress() { const f = activeRoot().querySelector('[data-nav].focus'); if (f) { pressFx(f); input.rumble(0.25, 0, 35); f.click(); } }
 
 // one place every input arrives
 input.onAction((a, v) => {
+  if (a !== 'adjust' && a !== 'pan' && !(a === 'wheel' && v && v.phase === 'aim')) flashHint(a);
   const ov = stack[stack.length - 1];
   if (ov) {
     if (ov.actions && ov.actions(a, v) !== false) return;
@@ -136,6 +149,7 @@ function paintHints() {
     const [b, label, act] = x;
     const face = input.isFace(b);
     const btn = h('button.hint', {}, h(`span.key${face ? '.face.f' + b : ''}`, {}, input.glyph(b)), label);
+    btn.dataset.b = b; btn.dataset.act = act || b;
     if (b === 'x') {
       btn.addEventListener('pointerdown', () => input.onAction && fireAct('peek', true));
       btn.addEventListener('pointerup', () => fireAct('peek', false));
@@ -297,7 +311,7 @@ function GrainLab(dir, roll) {
   const frames = roll.frames || [];
   let idx = 0, setting = 0, zoom = 1, pan = { x: 0, y: 0 }, peek = false;
   let canvas, badge, busy, strip, shelf, panel, stockIdx = Math.max(0, STOCKS.findIndex((s) => s.key === roll.stock));
-  let shown = null, original = null, rendering = false, again = false, saveT;
+  let shown = null, original = null, rendering = false, again = false, saveT, fade = false, ghost;
   const thumbs = new Map();
   const SETTINGS_LIST = [
     { name: 'Exposure', get: () => frames[idx]?.ev || 0, set: (v) => { frames[idx].ev = Math.round(clamp(v, -3, 3) * 100) / 100; }, min: -3, max: 3, speed: 2.2, fmt: fmtEV, ticks: ['−3', '0', '+3'] },
@@ -325,6 +339,8 @@ function GrainLab(dir, roll) {
         const r = await lab.developPreview(file, roll, f, stock());
         const when = r.meta.timestamp && +r.meta.timestamp > 0 ? r.meta.timestamp : f.time;
         shown = render.finish(lab.toCanvas(r), f, i, roll, stock(), when);
+        if (fade && !REDUCED && canvas.width) crossfade();
+        fade = false;
         paint(shown);
       }
       badge.textContent = peek ? 'Original' : `${i + 1} / ${frames.length} · ${f.name}`;
@@ -335,6 +351,13 @@ function GrainLab(dir, roll) {
     }
     rendering = false; busy.classList.remove('on');
     if (again) { again = false; draw(); }
+  }
+  // keep what was on screen on a canvas above, then let it fade off the new one
+  function crossfade() {
+    ghost.width = canvas.width; ghost.height = canvas.height;
+    ghost.getContext('2d').drawImage(canvas, 0, 0);
+    ghost.classList.remove('go'); ghost.style.opacity = 1; void ghost.offsetWidth;
+    ghost.classList.add('go'); ghost.style.opacity = 0;
   }
   function paint(src) {
     const dpr = devicePixelRatio || 1;
@@ -390,20 +413,20 @@ function GrainLab(dir, roll) {
 
   async function paintShelf() {
     shelf.replaceChildren(...STOCKS.map((s, i) => {
-      const sw = h('span.sw');
-      swatch(s).then((c) => sw.replaceChildren(...c.map((x) => h('i', { style: { background: x } }))));
-      return h('button.chip', { onclick: () => toStock(i) }, sw, h('span.nm', {}, s.short), h('span.is', {}, `${s.iso} · ${s.process}`));
+      return h('button.chip', { onclick: () => toStock(i) }, canImg(s), h('span.tx', {}, h('span.nm', {}, s.short), h('span.is', {}, `${s.iso} · ${s.process}`)));
     }));
     markStock();
   }
   function markStock() {
     [...shelf.children].forEach((c, i) => c.classList.toggle('cur', i === stockIdx));
-    shelf.children[stockIdx]?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    shelf.children[stockIdx]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' });
   }
+  let cardKey = null;
   function paintPanel() {
     const s = stock();
+    let card;
     panel.replaceChildren(
-      h('div.stockcard', {}, h('div.b', {}, s.brand), h('div.n', {}, s.name), h('div.d', {}, s.note),
+      card = h('div.stockcard', {}, h('div.top', {}, canImg(s, 'can-img incard'), h('div', {}, h('div.b', {}, s.brand), h('div.n', {}, s.name))), h('div.d', {}, s.note),
         h('div.p', {}, h('span.pill', {}, `ISO ${s.iso}`), h('span.pill', {}, s.process), s.balance === 3200 ? h('span.pill', {}, 'Tungsten') : null, s.slide ? h('span.pill', {}, 'Slide') : null)),
       ...SETTINGS_LIST.map((st, i) => {
         const v = st.get(), f = (v - st.min) / (st.max - st.min);
@@ -421,17 +444,19 @@ function GrainLab(dir, roll) {
         roll.date ? h('span.pill', {}, 'Date stamp') : null,
         h('span.pill', {}, { shot: 'WB as shot', film: 'WB: film', tungsten: 'WB: tungsten' }[roll.wb])),
     );
+    if (cardKey !== s.key) { if (cardKey) replay(card, 'swap'); cardKey = s.key; }
   }
   function changed(i) { save(); paintPanel(); if (i === 0 || i === undefined) {} draw(); }
   function toFrame(i) {
     if (!frames.length) return;
-    idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null;
+    idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null; fade = true;
     markCur(); paintPanel(); draw();
   }
   function toStock(i) {
     stockIdx = (i + STOCKS.length) % STOCKS.length;
     roll.stock = stock().key; SETTINGS.lastStock = roll.stock; saveSettings();
-    markStock(); save(); paintPanel(); draw();
+    input.rumble(0.18, 0, 25);
+    markStock(); save(); paintPanel(); fade = true; draw();
   }
 
   const wheelSlots = () => [
@@ -478,8 +503,8 @@ function GrainLab(dir, roll) {
   return {
     title: ['Grain Lab', roll.name],
     mount(root) {
-      canvas = h('canvas'); badge = h('div.badge'); busy = h('div.busy');
-      const view = h('div.view', {}, canvas, badge, busy);
+      canvas = h('canvas'); ghost = h('canvas.ghost'); badge = h('div.badge'); busy = h('div.busy');
+      const view = h('div.view', {}, canvas, ghost, badge, busy);
       view.addEventListener('dblclick', () => this.actions('zoom'));
       let drag = null;
       view.addEventListener('pointerdown', (e) => { if (zoom > 1) { drag = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); } });
@@ -585,15 +610,16 @@ function Confirm(title, sub, yes, run, no = 'Cancel') {
 function Wheel(slots, sticky) {
   let sel = null, els = [], hold = !sticky;
   const N = slots.length;
-  const choose = () => { if (sel == null) return; const s = slots[sel]; closeOverlay(); s.run(); };
-  const mark = () => els.forEach((e, i) => e.classList.toggle('sel', i === sel));
+  const choose = () => { if (sel == null) return; const s = slots[sel]; pressFx(els[sel]); input.rumble(0.35, 0.15, 50); closeOverlay(); s.run(); };
+  let marked = null;
+  const mark = () => { els.forEach((e, i) => e.classList.toggle('sel', i === sel)); if (sel !== marked && sel != null) input.rumble(0.12, 0, 18); marked = sel; };
   return {
     noFocus: true,
     mount(el) {
       const R = 175;
       els = slots.map((s, i) => {
         const ang = -Math.PI / 2 + (i * 2 * Math.PI) / N;
-        return h('button.slot', { style: { left: `${230 + R * Math.cos(ang)}px`, top: `${230 + R * Math.sin(ang)}px` }, onclick: () => { sel = i; choose(); }, onpointerenter: () => { sel = i; mark(); } },
+        return h('button.slot', { style: { left: `${230 + R * Math.cos(ang)}px`, top: `${230 + R * Math.sin(ang)}px`, '--dx': `${-R * Math.cos(ang)}px`, '--dy': `${-R * Math.sin(ang)}px`, animationDelay: `${i * 22}ms` }, onclick: () => { sel = i; choose(); }, onpointerenter: () => { sel = i; mark(); } },
           h('span.ic', {}, s.ic), s.name, h('span.v', {}, s.v));
       });
       el.append(h('div.wheel', {}, ...els, h('div.hub', {}, input.kind === 'pad' && hold ? 'Aim, then let go' : 'Pick one')));
@@ -632,9 +658,8 @@ function StockBrowser(cur, pick) {
         const list = STOCKS.filter((s) => s.kind === k);
         if (!list.length) return [];
         return [h('div.group', {}, label), h('div.stockgrid', {}, ...list.map((s) => {
-          const sw = h('span.sw'); swatch(s).then((c) => sw.replaceChildren(...c.map((x) => h('i', { style: { background: x } }))));
           return h(`button.chip${s.key === cur ? '.cur' : ''}`, { nav: true, 'data-key': s.key, onclick: () => { closeOverlay(); pick(s.key); } },
-            sw, h('span.nm', {}, `${s.brand} ${s.name}`), h('span.is', {}, `${s.iso} · ${s.process}`), P.has(s.key) ? h('span.pinned', {}, '★') : null);
+            canImg(s), h('span.tx', {}, h('span.nm', {}, s.name), h('span.is', {}, s.brand)), P.has(s.key) ? h('span.pinned', {}, '★') : null);
         }))];
       }));
     setFocus(root.querySelector(`[data-key="${f}"]`));
@@ -762,8 +787,7 @@ function LarpLoad(prev) {
   let rows, can;
   function paint() {
     const s = byKey(film.stock);
-    const sw = h('div.sw'); swatch(s).then((c) => sw.replaceChildren(...c.map((x) => h('i', { style: { background: x } }))));
-    can.replaceChildren(sw, h('div', {}, h('div', { style: { color: 'var(--dim)', fontSize: '13px', letterSpacing: '0.12em', textTransform: 'uppercase' } }, s.brand),
+    can.replaceChildren(canImg(s, 'can-img large'), h('div', {}, h('div', { style: { color: 'var(--dim)', fontSize: '13px', letterSpacing: '0.12em', textTransform: 'uppercase' } }, s.brand),
       h('div', { style: { fontSize: '30px', fontWeight: 800 } }, s.name), h('div', { style: { color: 'var(--dim)' } }, `${s.note} · ISO ${s.iso} · ${s.process}`)));
     const f = [...rows.querySelectorAll('[data-nav]')].indexOf(rows.querySelector('.focus'));
     rows.replaceChildren(
@@ -792,7 +816,7 @@ function LarpLoad(prev) {
     actions(a) {
       if (a === 'left' && step(-1)) return;
       if (a === 'right' && step(1)) return;
-      if (a === 'lb' || a === 'rb') { const i = STOCKS.findIndex((s) => s.key === film.stock); film.stock = STOCKS[(i + (a === 'rb' ? 1 : -1) + STOCKS.length) % STOCKS.length].key; paint(); return; }
+      if (a === 'lb' || a === 'rb') { const i = STOCKS.findIndex((s) => s.key === film.stock); film.stock = STOCKS[(i + (a === 'rb' ? 1 : -1) + STOCKS.length) % STOCKS.length].key; input.rumble(0.18, 0, 25); paint(); replay(can.firstChild, 'swap'); return; }
       if (a === 'left' || a === 'right') return;
       return false;
     },
@@ -856,7 +880,7 @@ function LarpResults(dir, roll) {
       const st = render.strip(row, s, 200, { push: roll.push });
       const cv = h('canvas', { width: st.width, height: st.height });
       cv.getContext('2d').drawImage(st, 0, 0);
-      const wrap = h('div.frames.s', { style: { width: `${Math.min(100, row.length / 6 * 100)}%` } }, cv);
+      const wrap = h('div.frames.s.rise', { style: { width: `${Math.min(100, row.length / 6 * 100)}%` } }, cv);
       const cellW = 1 / (row.length + (row.length + 1) * (2 / 36));
       row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index) })));
       box.append(wrap);
