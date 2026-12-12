@@ -2,7 +2,7 @@
 import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
-import { canImg, lookOf, LOOKS } from './icons.js';
+import { canImg, lookOf, LOOKS, refreshCans } from './icons.js';
 import { cameraSVG, printSVG } from './scenes.js';
 
 // ---------- little helpers
@@ -55,12 +55,23 @@ function flashHint(a) {
 // ---------- screens and overlays
 let current = null;          // { actions(a, v), hints(), leave() }
 const stack = [];            // overlays, last on top
+// each area of the app (Home, the darkroom side, the editor side) can be set to the clean Min look or the Max look
+const AREAS = [['home', 'Home'], ['dark', 'Darkroom'], ['edit', 'Edit']];
+const areaOf = (scr) => (scr && (scr.area || (scr.larp ? 'dark' : 'edit'))) || 'edit';
+const lookOf2 = (area) => (SETTINGS && SETTINGS.look && SETTINGS.look[area]) || 'min';
+function applyLook(scr = current) {
+  const area = areaOf(scr);
+  document.body.dataset.area = area;
+  document.body.dataset.look = lookOf2(area);
+  refreshCans();
+}
 function go(scr) {
   if (current && current.leave) current.leave();
   while (stack.length) closeOverlay();
   current = scr;
   screenEl.replaceChildren();
   document.body.classList.toggle('larp', !!scr.larp);
+  applyLook(scr);
   scr.mount(screenEl);
   replay(screenEl, 'enter');
   setTop(scr.title || []);
@@ -209,6 +220,7 @@ const TANK = `<svg viewBox="0 0 150 190" aria-hidden="true"><rect x="18" y="0" w
 function Home() {
   let rolls = [];
   return {
+    area: 'home',
     title: [],
     mount(root) {
       const table = h('div.scene.lighttable', {}, ...PRINTS.map((bg, i) => h('div.print', { style: { left: SPOTS[i][0], top: SPOTS[i][1], width: `${SPOTS[i][3]}%`, '--rot': `${SPOTS[i][2]}deg`, background: bg, animationDelay: `${i * 60}ms` } })),
@@ -938,6 +950,7 @@ function SettingsSheet() {
       h('div.list', {},
         h('button.item', { nav: true, onclick: () => { SETTINGS.size = SETTINGS.size === 'web' ? 'full' : 'web'; saveSettings(); paint(); } }, 'Developed size', h('span.r', {}, SETTINGS.size === 'web' ? '2048 px, for posting' : 'Full size')),
         h('button.item', { nav: true, onclick: () => { SETTINGS.quality = (SETTINGS.quality || 92) === 92 ? 97 : 92; saveSettings(); paint(); } }, 'JPEG quality', h('span.r', {}, `${SETTINGS.quality || 92}%`)),
+        ...AREAS.map(([k, name]) => h('button.item', { nav: true, onclick: () => { SETTINGS.look = { ...(SETTINGS.look || {}), [k]: lookOf2(k) === 'max' ? 'min' : 'max' }; saveSettings(); applyLook(); paint(); } }, `${name} look`, h('span.r', {}, lookOf2(k) === 'max' ? 'Max' : 'Min'))),
         h('button.item', { nav: true, onclick: () => { SETTINGS.sounds = !SETTINGS.sounds; saveSettings(); if (SETTINGS.sounds) sfx('click'); paint(); } }, 'Darkroom sounds', h('span.r', {}, SETTINGS.sounds ? 'On' : 'Off')),
         h('button.item', { nav: true, onclick: () => { SETTINGS.scan = { neutral: 'warm', warm: 'cool', cool: 'neutral' }[SETTINGS.scan || 'neutral']; saveSettings(); paint(); } }, 'Shoot blind scan style', h('span.r', {}, { neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[SETTINGS.scan || 'neutral'])),
         h('button.item', { nav: true, onclick: () => api.open(INFO.rolls) }, 'Open the Rolls folder', h('span.r', {}, '↗')),
@@ -1012,6 +1025,7 @@ function CreditsSheet() {
         h('p', {}, 'The film stocks, their colour tables and the darkroom’s maths (exposure, halation, grain) come from ', link('M-Film', 'https://github.com/HNGSeries/mfilm-canon-film-simulation'), ', film simulation for Canon cameras on Magic Lantern, GPL v2.'),
         h('p', {}, 'Colour for many stocks comes from ', link('spektrafilm', 'https://github.com/andreavolpato/spektrafilm'), ' by Andrea Volpato, and from Pat David’s ', link('film emulation LUTs', 'https://github.com/patdavid/Film-Luts'), ', both under CC BY-SA 4.0.'),
         h('p', {}, 'RAW files are read with ', link('LibRaw', 'https://www.libraw.org'), ' (LGPL 2.1 / CDDL), through ', link('libraw-wasm', 'https://github.com/ybouane/LibRaw-Wasm'), '.'),
+        h('p', {}, 'The Max look uses the fonts Fraunces, Special Elite, Space Grotesk and JetBrains Mono, all under the SIL Open Font License (licences are in the app’s fonts folder).'),
         h('p', {}, 'Film names are the trademarks of their makers and are used only to say which film a look is modelled on. Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.'),
         h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Close')));
     },
@@ -1180,42 +1194,67 @@ function sfx(kind) {
 function LarpResults(dir, roll, reveal) {
   const s = byKey(roll.stock);
   const frames = roll.frames || [];
-  const scans = [];
+  const scans = new Map(), thumbs = [];
+  let rowIO;
   let box;
   let saveT;
   const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(() => api.saveRoll(dir, roll), 400); };
   const marks = () => Object.fromEntries(frames.map((f, i) => [i, { rating: f.rating | 0, keep: !!f.keep, cut: !!f.cut }]));
   const counts = () => ({ kept: frames.filter((f) => f.keep && !f.cut).length, cut: frames.filter((f) => f.cut).length, rated: frames.filter((f) => f.rating && !f.cut).length });
-  async function loadScan(i) {
-    if (scans[i]) return scans[i];
+  async function loadBitmap(i) {
     const bytes = await api.readFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`);
-    const bm = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
-    const c = new OffscreenCanvas(bm.width, bm.height); c.getContext('2d').drawImage(bm, 0, 0);
-    return (scans[i] = c);
+    return createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+  }
+  // full scans are big, so only a handful stay in memory (a roll can be hundreds of frames); the roll view uses small copies
+  async function loadScan(i) {
+    if (scans.has(i)) { const c = scans.get(i); scans.delete(i); scans.set(i, c); return c; }
+    const bm = await loadBitmap(i);
+    const c = new OffscreenCanvas(bm.width, bm.height); c.getContext('2d').drawImage(bm, 0, 0); bm.close();
+    scans.set(i, c);
+    while (scans.size > 14) scans.delete(scans.keys().next().value);
+    return c;
+  }
+  async function loadThumb(i) {
+    if (thumbs[i]) return thumbs[i];
+    const bm = await loadBitmap(i);
+    const k = Math.min(1, 520 / Math.max(bm.width, bm.height));
+    const c = new OffscreenCanvas(Math.max(1, Math.round(bm.width * k)), Math.max(1, Math.round(bm.height * k)));
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, c.width, c.height); bm.close();
+    return (thumbs[i] = c);
   }
   async function paint() {
     box.replaceChildren();
     const cn = counts(), first = frames.findIndex((f) => !f.cut && !f.rating && !f.keep);
     box.append(h('div.rollbar', {}, h('button.btn.primary', { nav: true, onclick: () => big(first < 0 ? 0 : first) }, 'Cull the roll'), h('button.btn', { nav: true, onclick: () => printDialog() }, 'Print the roll\u2026'),
       h('span.rollcount', {}, cn.kept || cn.cut || cn.rated ? `${frames.length - cn.cut} on the strip · ${cn.kept} kept · ${cn.cut} cut` : `${frames.length} frames, none culled yet`)));
+    if (rowIO) rowIO.disconnect();
+    rowIO = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { rowIO.unobserve(e.target); e.target._fill(); } }), { rootMargin: '900px' });
+    const mk = marks();
     for (let r = 0; r * 6 < frames.length; r++) {
-      const row = [];
-      for (let i = r * 6; i < Math.min(frames.length, r * 6 + 6); i++) row.push({ canvas: await loadScan(i).catch(() => new OffscreenCanvas(3, 2)), index: i });
-      const st = render.strip(row, s, 200, { push: roll.push, marks: marks() });
-      const cv = h('canvas', { width: st.width, height: st.height });
-      cv.getContext('2d').drawImage(st, 0, 0);
-      const wrap = h(`div.frames.s.${reveal && !REDUCED ? 'hang' : 'rise'}`, { style: { width: `${Math.min(100, row.length / 6 * 100)}%`, animationDelay: reveal ? `${r * 420}ms` : '0ms', '--tilt': `${((r * 37) % 5 - 2) * 0.35}deg` } }, cv);
-      if (reveal && !REDUCED) setTimeout(() => { if (reveal) { sfx('click'); input.rumble(0.15, 0, 30); } }, r * 420);
-      const cellW = 1 / (row.length + (row.length + 1) * (2 / 36));
-      row.forEach((f, k) => wrap.append(h('button.hit', { nav: true, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(f.index), oncontextmenu: (e) => popAt([['Cull from here', () => big(f.index)], ['Print this frame', () => exportFrame(f.index)], ['Print the roll\u2026', () => printDialog()]], e) })));
+      const idxs = []; for (let i = r * 6; i < Math.min(frames.length, r * 6 + 6); i++) idxs.push(i);
+      const u0 = 200 / 24, cw = Math.round(36 * u0), gp = Math.round(2 * u0), stripW = idxs.length * (cw + gp) + gp, stripH = Math.round(35 * u0);
+      const early = r < 8;
+      const wrap = h(`div.frames.s.${reveal && !REDUCED && early ? 'hang' : 'rise'}`, { style: { width: `${Math.min(100, idxs.length / 6 * 100)}%`, aspectRatio: `${stripW} / ${stripH}`, animationDelay: reveal ? `${r * 420}ms` : '0ms', '--tilt': `${((r * 37) % 5 - 2) * 0.35}deg` } });
+      if (reveal && !REDUCED && early) setTimeout(() => { if (reveal) { sfx('click'); input.rumble(0.15, 0, 30); } }, r * 420);
+      wrap._fill = async () => {
+        const row = [];
+        for (const i of idxs) row.push({ canvas: await loadThumb(i).catch(() => new OffscreenCanvas(3, 2)), index: i });
+        const st = render.strip(row, s, 200, { push: roll.push, marks: mk });
+        const cv = h('canvas', { width: st.width, height: st.height });
+        cv.getContext('2d').drawImage(st, 0, 0);
+        wrap.prepend(cv);
+      };
+      const cellW = 1 / (idxs.length + (idxs.length + 1) * (2 / 36));
+      idxs.forEach((fi, k) => wrap.append(h('button.hit', { nav: true, 'aria-label': `Frame ${fi + 1}`, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(fi), oncontextmenu: (e) => popAt([['Cull from here', () => big(fi)], ['Print this frame', () => exportFrame(fi)], ['Print the roll\u2026', () => printDialog()]], e) })));
       box.append(wrap);
+      rowIO.observe(wrap);
     }
     focusFirst(box);
   }
   // the reel: zoom into the strip and slide from frame to frame, like winding film through a viewer.
   // It is also where the roll gets culled: a rating stamped on the strip's border, a check mark for keepers, and scissors for the rest.
   function big(start) {
-    let idx = start, root, track, counter, dots, slotW = 1, H = 1, drag = null, wheelAt = 0, ro, rates, keepBtn, cutBtn, note, onKey, busy = false;
+    let idx = start, root, track, counter, dots, scrub, thumbEl, fillEl, tickEl, tickDirty = true, slotW = 1, H = 1, drag = null, wheelAt = 0, ro, rates, keepBtn, cutBtn, note, onKey, busy = false;
     const slots = [], done = new Set(), RATIO = 40 / 35;      // a strip frame is 40 wide for every 35 tall
     async function fill(i) {
       if (i < 0 || i >= frames.length || done.has(i)) return;
@@ -1249,6 +1288,11 @@ function LarpResults(dir, roll, reveal) {
       track.style.transform = `translateX(${root.clientWidth / 2 - (idx + 0.5) * slotW + extra}px)`;
       slots.forEach((e, i) => { e.classList.toggle('on', i === idx); e.classList.toggle('isCut', !!frames[i].cut); });
       dots.forEach((e, i) => { e.classList.toggle('on', i === idx); e.classList.toggle('cutdot', !!frames[i].cut); e.classList.toggle('keepdot', !!frames[i].keep && !frames[i].cut); });
+      if (scrub) {
+        const at = frames.length > 1 ? idx / (frames.length - 1) : 0;
+        thumbEl.style.left = `${at * 100}%`; fillEl.style.width = `${at * 100}%`;
+        if (tickDirty) { tickDirty = false; tickEl.replaceChildren(...frames.map((f, i) => (f.cut || f.keep ? h(`i.${f.cut ? 'c' : 'k'}`, { style: { left: `${frames.length > 1 ? i / (frames.length - 1) * 100 : 0}%` } }) : null)).filter(Boolean)); }
+      }
       counter.textContent = `Frame ${idx + 1} of ${frames.length}`;
       sync();
     }
@@ -1266,22 +1310,22 @@ function LarpResults(dir, roll, reveal) {
     }
     function rate(n) {
       const f = frames[idx]; if (f.cut || busy) return;
-      f.rating = f.rating === n ? 0 : n;
+      tickDirty = true; f.rating = f.rating === n ? 0 : n;
       if (!f.rating) delete f.rating;
       saveSoon(); sfx('click'); input.rumble(0.18, 0, 30); redo(idx).then(() => { const e = slots[idx]; if (e) replay(e, 'stampIn'); }); sync();
     }
     function keeper() {
       const f = frames[idx]; if (f.cut || busy) return;
-      f.keep = !f.keep; if (!f.keep) delete f.keep;
+      tickDirty = true; f.keep = !f.keep; if (!f.keep) delete f.keep;
       saveSoon(); sfx('click'); input.rumble(0.12, 0, 25); redo(idx); sync(); place(false);
     }
     function nextUncut(from) { for (let d = 1; d < frames.length; d++) { const j = from + d; if (j < frames.length && !frames[j].cut) return j; } return from; }
     function cutIt() {
       const f = frames[idx]; if (busy) return;
-      if (f.cut) { delete f.cut; saveSoon(); redo(idx); sync(); place(false); sfx('click'); return; }
+      if (f.cut) { tickDirty = true; delete f.cut; saveSoon(); redo(idx); sync(); place(false); sfx('click'); return; }
       busy = true;
       const e = slots[idx];
-      f.cut = true; delete f.keep; saveSoon();
+      tickDirty = true; f.cut = true; delete f.keep; saveSoon();
       e.append(h('div.snip', {}, h('i.scis'), h('i.cutline.l'), h('i.cutline.r')));
       e.classList.add(REDUCED ? 'dropped' : 'cutting'); sfx('click'); input.rumble(0.35, 0.1, 160);
       setTimeout(() => {
@@ -1296,14 +1340,24 @@ function LarpResults(dir, roll, reveal) {
         el.className = 'reelview'; root = el;
         track = h('div.rtrack', {}, ...frames.map((f, i) => { const e = h('div.rslot'); slots[i] = e; return e; }));
         counter = h('div.rcount');
-        dots = frames.map((f, i) => h('i', { onclick: () => go(i) }));
+        dots = frames.length > 40 ? [] : frames.map((f, i) => h('i', { onclick: () => go(i) }));
+        if (frames.length > 40) {                 // a long roll gets a scrubber instead of a tick for every frame
+          thumbEl = h('i.rthumb'); fillEl = h('i.rfill'); tickEl = h('div.rticks');
+          const at = (e, bar) => { const r = bar.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (frames.length - 1)); };
+          const bar = h('div.rbar', {}, fillEl, tickEl, thumbEl);
+          let down = false;
+          bar.addEventListener('pointerdown', (e) => { down = true; bar.setPointerCapture(e.pointerId); go(at(e, bar)); });
+          bar.addEventListener('pointermove', (e) => { if (down) go(at(e, bar)); });
+          bar.addEventListener('pointerup', () => { down = false; });
+          scrub = h('div.rscrub', {}, bar);
+        }
         rates = [1, 2, 3, 4, 5].map((n) => h('button.rate', { onclick: () => rate(n) }, `${n}/5`));
         keepBtn = h('button.btn.keepbtn', { onclick: keeper }, h('span.tk', {}, '✓'), 'Keeper');
         cutBtn = h('button.btn.cutbtn', { onclick: cutIt }, 'Cut it');
         note = h('div.cullnote');
         el.append(h('div.rstage', {}, track, counter,
           h('div.rcull', {}, h('div.rrates', {}, ...rates), h('div.racts', {}, keepBtn, cutBtn), note),
-          h('div.rdots', {}, ...dots),
+          scrub || h('div.rdots', {}, ...dots),
           h('button.btn.rback', { onclick: () => closeOverlay() }, 'Back to the roll'),
           h('div.rtop', {}, h('button.btn', { onclick: () => printDialog() }, 'Print the roll…'), h('button.btn', { onclick: () => exportFrame(idx) }, 'Print this frame'))));
         near();
@@ -1317,7 +1371,7 @@ function LarpResults(dir, roll, reveal) {
         };
         addEventListener('keydown', onKey);
         el.addEventListener('pointerdown', (e) => {
-          if (e.target.closest('button, .rdots, .rcull')) return;
+          if (e.target.closest('button, .rdots, .rscrub, .rcull')) return;
           drag = { x: e.clientX, dx: 0, v: 0, last: e.clientX, lt: performance.now(), moved: false };
           el.setPointerCapture(e.pointerId);
         });
