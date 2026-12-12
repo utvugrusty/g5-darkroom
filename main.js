@@ -286,8 +286,7 @@ function menuBar(win) {
       { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
     ] }] : []),
     { label: 'File', submenu: [
-      { label: 'Edit with Film…', accelerator: 'CmdOrCtrl+N', click: send('new-edit') },
-      { label: 'Shoot Blind…', accelerator: 'CmdOrCtrl+Shift+N', click: send('new-blind') },
+      { label: 'New Roll…', accelerator: 'CmdOrCtrl+N', click: send('new-edit') },
       { type: 'separator' },
       { label: 'Develop / Print Roll…', accelerator: 'CmdOrCtrl+E', click: send('export') },
       { label: 'Delete Roll…', accelerator: 'CmdOrCtrl+Backspace', click: send('delete') },

@@ -13,7 +13,7 @@ function camFor(stage, vw, vh) {
   if (stage === 'cull') { const w = clampv(vw * 0.3, 240, 440); return { w, y: -(w / STEP) * 0.2 }; }
   if (stage === 'edit') return { w: Math.min(vw * 0.64, vh * 0.66 * STEP), y: 0 };
   if (stage === 'print') { const w = clampv(vw * 0.2, 170, 300); return { w, y: -(w / STEP) * 0.42 }; }
-  return { w: clampv(vw * 0.2, 160, 320), y: 0 };      // develop
+  const w = clampv(vw * 0.2, 160, 320); return { w, y: -(w / STEP) * 0.6 };      // develop: the strip rides high, the film controls sit below it
 }
 
 // o: { n, leader, tail, start, stage, cell(i, hi) -> canvas, blank(kind) -> canvas, onTap(i), onIndex(i), onSlot(i, el), canister() -> element }

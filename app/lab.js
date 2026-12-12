@@ -153,12 +153,19 @@ function devOpts(roll, frame, stock, meta, extra) {
     auto: roll.mode === 'larp',
     push: roll.push || 0,
     halation: roll.halation ?? 1,
-    balance: wbBalance(roll.wb, stock),
+    balance: tempTint(wbBalance(roll.wb, stock), roll.mode === 'larp' ? null : frame.adj),
+    adj: roll.mode === 'larp' || !frame.adj ? null : Object.fromEntries(Object.entries(frame.adj).map(([k, v]) => [k, v / 100])),
+    grainMul: roll.mode === 'larp' ? 1 : roll.grain ?? 1,
     scan: roll.scan || 'neutral',
     seed: hash(frame.name || 'x'),
     fullWidth: fw, fullShort: Math.min(fw, fh),
     ...extra,
   };
+}
+function tempTint(b, a) {
+  if (!a || (!a.temp && !a.tint)) return b;
+  const t = (a.temp || 0) / 100, n = (a.tint || 0) / 100;
+  return [b[0] * (1 + 0.3 * t), b[1] * (1 - 0.2 * n), b[2] * (1 - 0.3 * t)];
 }
 function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
 

@@ -68,8 +68,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rollwrap { animation: rise .35s var(--ease) both; }
 .rollrow { grid-template-columns: auto 1fr auto !important; align-items: center; }
 .rollrow .rthumb { grid-row: span 2; width: 52px; display: flex; justify-content: center; align-items: center; }
-.rollrow .rthumb.strip { gap: 2px; padding: 5px 3px; background: #0e0c0b; border-radius: 3px; width: auto; min-width: 52px; }
-.rollrow .rthumb.strip img { width: 18px; height: 26px; object-fit: cover; }
+.rollrow .rthumb.sthumb { gap: 2px; padding: 5px 3px; background: #0e0c0b; border-radius: 3px; width: auto; min-width: 52px; }
+.rollrow .rthumb.sthumb img { width: 18px; height: 26px; object-fit: cover; }
 .rollrow .rthumb.cover img { width: 52px; height: 36px; object-fit: cover; border: 2px solid #f4efe6; border-radius: 2px; }
 .rollrow .m { grid-column: 2 / 4; }
 .side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
@@ -513,3 +513,59 @@ button:active, .pressed { transform: scale(0.96) !important; }
 .sv[data-stage="print"] .sinfo { display: none; }
 
 .filmstrip.sband { position: relative; padding: 0; overflow: hidden; background: #e4ddd0; }
+
+/* ---- home and the two sides */
+.home2 { max-width: 760px; margin: 0 auto; padding: 36px 24px 24px; display: flex; flex-direction: column; gap: 14px; height: 100%; overflow-y: auto; }
+.home2 h3 { margin: 18px 0 0; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.home2 .recent { flex: 1 1 auto; min-height: 120px; overflow-y: auto; }
+.newroll { display: flex; align-items: center; gap: 20px; width: 100%; padding: 22px 26px; border-radius: 18px; background: var(--bg2); border: 1px solid var(--line); color: var(--fg); text-align: left; cursor: pointer; transition: transform .15s, border-color .15s, background .15s; }
+.newroll:hover, .newroll.focus { border-color: var(--accent); background: #1d1914; transform: translateY(-2px); }
+.newroll .plus { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: #1a0f06; font-size: 34px; font-weight: 300; line-height: 1; }
+.newroll .tx { display: flex; flex-direction: column; gap: 4px; } .newroll b { font-size: 22px; } .newroll .tx span { color: var(--dim); font-size: 14px; }
+.sidecards { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; }
+.sidecard { display: flex; flex-direction: column; gap: 8px; padding: 26px; min-height: 220px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); text-align: left; cursor: pointer; transition: transform .15s, border-color .15s; }
+.sidecard:hover, .sidecard.focus { transform: translateY(-3px); border-color: var(--accent); }
+.sidecard .kick { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.sidecard h2 { margin: 0; font-size: 34px; } .sidecard p { margin: 0; color: var(--dim); font-size: 15px; line-height: 1.45; }
+.sidecard.dark { background: #1b0f0c; }
+.pageform.sides { max-width: 760px; }
+
+/* ---- darkroom steps on the strip */
+.sfilm, .sdev, .sexport { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); display: none; z-index: 3; padding: 16px 20px; border-radius: 16px; background: #0b0a09e6; color: #ece6dc; }
+.sfilm.on, .sexport.on { display: flex; flex-direction: column; gap: 12px; }
+.sdev.on { display: block; }
+.sdev { bottom: 90px; font: 700 18px "Courier New", Courier, monospace; padding: 10px 20px; }
+.sfilm { min-width: 420px; }
+.sfilm .fhead { display: flex; flex-direction: column; gap: 2px; } .sfilm .fbrand { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.sfilm .fname { font-size: 26px; font-weight: 800; } .sfilm .fnote { color: var(--dim); font-size: 13px; }
+.sfilm .frows { display: flex; flex-direction: column; gap: 8px; }
+.sfilm .fr { display: flex; align-items: center; justify-content: space-between; gap: 18px; font-size: 14px; color: #cdbf9f; }
+.sfilm .stepper { display: inline-flex; align-items: center; gap: 10px; } .sfilm .stepper b { min-width: 96px; text-align: center; font-size: 15px; color: #ece6dc; }
+.sfilm .stp { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4a3e32; background: #1a1411; color: #ece6dc; font-size: 18px; cursor: pointer; }
+.sfilm .fcount { font-size: 13px; color: var(--dim); max-width: 420px; }
+.sfilm .go, .sexport .go { width: 100%; height: 52px; font-size: 17px; }
+.sexport {  } .sexport .elabel { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); margin-bottom: -6px; }
+.sexport .esum { font: 600 14px "Courier New", Courier, monospace; color: #cdbf9f; text-align: center; }
+.sexport .seg { white-space: nowrap; }
+.rscrub.hide { display: none; }
+.srail button.done:not(.on) { color: #7e766a; } .srail button:disabled:not(.on) { opacity: .45; cursor: default; }
+.canwrap { display: inline-block; }
+@keyframes frIn { from { opacity: 0; filter: brightness(.4); } to { opacity: 1; filter: none; } }
+.sslot.frin canvas.sc { animation: frIn .7s ease-out; }
+
+.home2 .recent > * { flex: none; }
+.sfilm .btn { height: 36px; } .sfilm .go { height: 48px; }
+.sfilm { gap: 10px; padding: 14px 20px; }
+.sexport { min-width: 0; width: min(900px, calc(100% - 40px)); bottom: 62px; }
+.sexport .ecols { display: grid; grid-template-columns: 1fr 1.4fr; gap: 18px; }
+.sexport .elabel { margin-bottom: 6px; }
+.sexport .seg { padding: 9px 6px; font-size: 13px; }
+.sexport .esum { margin: 2px 0; }
+.sexport .go { height: 44px; }
+
+.sfilm.on { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; width: min(820px, calc(100% - 40px)); min-width: 0; align-items: center; }
+.sfilm .fleft { display: flex; flex-direction: column; gap: 14px; } .sfilm .fcount { max-width: none; }
+.sfilm .go { margin-top: 4px; }
+
+.panel .grp { margin: 6px 0 -6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.panel .set { flex: none; }

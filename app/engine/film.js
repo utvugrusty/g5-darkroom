@@ -200,7 +200,16 @@ export function develop(img, stock, lut, o = {}) {
   }
 
   const res = [0, 0, 0];
-  const csc = pp.contrast * scan.contrast, sat = pp.sat, sh = pp.shadow;
+  const A = o.adj ? { contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, sat: 0, ...o.adj } : null;                       // the editor's sliders, each -1 to 1
+  const csc = pp.contrast * scan.contrast * (A ? 1 + 0.6 * (A.contrast || 0) : 1), sat = pp.sat * (A ? Math.max(0, 1 + (A.sat || 0)) : 1), sh = pp.shadow;
+  const tone = !!(A && (A.highlights || A.shadows || A.whites || A.blacks));
+  const bump = (c, mid, wid) => { const d = (c - mid) / wid; return Math.exp(-d * d); };
+  const toneC = (c) => {
+    c += A.shadows * 0.16 * bump(c, 0.27, 0.2) + A.highlights * 0.16 * bump(c, 0.74, 0.2);
+    if (A.blacks) { const t = Math.max(0, 1 - c / 0.3); c += A.blacks * 0.08 * t * t; }
+    if (A.whites) { const t = Math.max(0, (c - 0.7) / 0.3); c += A.whites * 0.08 * t * t; }
+    return c < 0 ? 0 : c > 1 ? 1 : c;
+  };
   for (let y = 0; y < h; y++) {
     const gy = Math.min(gh - 1.001, Math.max(0, (y - 1.5) / 4));
     const gy0 = gy | 0, fy = gy - gy0;
@@ -226,12 +235,13 @@ export function develop(img, stock, lut, o = {}) {
         if (sh) { cr -= sh * Math.max(0, MID - cr); cg -= sh * Math.max(0, MID - cg); cb -= sh * Math.max(0, MID - cb); }
         cr = cr < 0 ? 0 : cr > 1 ? 1 : cr; cg = cg < 0 ? 0 : cg > 1 ? 1 : cg; cb = cb < 0 ? 0 : cb > 1 ? 1 : cb;
       }
+      if (tone) { cr = toneC(cr); cg = toneC(cg); cb = toneC(cb); }
       lutApply(lut, cr * 32, cg * 32, cb * 32, res);
       out[i * 4] = res[0]; out[i * 4 + 1] = res[1]; out[i * 4 + 2] = res[2]; out[i * 4 + 3] = 255;
     }
   }
 
-  addGrain(out, w, h, stock, pp.grain, o);
+  addGrain(out, w, h, stock, pp.grain * (o.grainMul ?? 1), o);
   return { width: w, height: h, data: out, ev };
 }
 

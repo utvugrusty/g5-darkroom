@@ -2,8 +2,10 @@
 
 Film simulation for RAW photos, built on [M-Film](https://github.com/HNGSeries/mfilm-canon-film-simulation)'s 68 film stocks.
 
-- **Edit with film**: bring in a roll, try films on it, set exposure, push/pull and halation, then develop the roll.
-- **Shoot blind**: load a film, import without looking, and see the roll only once it's developed, on film strips and contact sheets. Then cull it: stamp a rating (1/5 to 5/5) on the strip's border, mark keepers with a check, cut the rest out with scissors, and print only the keepers or anything rated 3/5 and up, as frames, a contact sheet, or both.
+Start a roll, bring in photos from a camera card (by the day), a folder or a few files, then pick a side. A roll stays on the side you pick.
+
+- **Edit**: a photo editor built around film. Pick a stock from the shelf and adjust with sliders: exposure, contrast, highlights, shadows, whites, blacks, temperature, tint, saturation, grain, halation and push/pull. Export one photo or the whole roll.
+- **Darkroom**: the roll is one strip of film, start to finish. Pick a stock and push or pull without seeing a frame, develop it, then jog along the strip to keep or cut, and export a contact sheet (every frame or only keepers) and frames (keepers, cut frames or everything).
 
 Works with a controller (Steam Deck), touch, or keyboard and mouse.
 

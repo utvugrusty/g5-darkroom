@@ -1,4 +1,4 @@
-// Larproom's screens: Home, Edit with film, Shoot blind, and the sheets that open over them.
+// Larproom's screens: Home, Import, the Edit and Darkroom sides, and the sheets that open over them.
 import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
@@ -184,7 +184,7 @@ function paintHints() {
 let dispatch;
 function fireAct(a, v) { dispatch(a, v); }
 
-// ---------- HOME: a light table for Edit with film, a safelit room for Shoot blind
+// ---------- HOME: start a roll, or open one you have
 const coverCache = new Map();
 async function cover(dir, roll) {
   const key = `${dir}|${roll.saved || roll.developedAt || ''}`;
@@ -200,68 +200,38 @@ async function scanUrls(dir, n) {
   for (let i = 1; i <= n; i++) { try { out.push(URL.createObjectURL(new Blob([await api.readFile(`${dir}${SEP}.scans${SEP}${String(i).padStart(4, '0')}.jpg`)], { type: 'image/jpeg' }))); } catch { break; } }
   return out;
 }
-const PRINTS = [   // stand-ins until there's a roll to show
-  'linear-gradient(180deg,#e9b77a 0%,#d98c52 45%,#6f7a45 46%,#4e5a30 100%)',
-  'radial-gradient(40% 30% at 50% 38%,#d9a07a 0%,#b97e5c 60%,transparent 62%),linear-gradient(180deg,#8fb4d8 0%,#c9dcea 60%,#6b8a4a 61%)',
-  'linear-gradient(180deg,#2f6fc8 0%,#9fcaf0 48%,#2f5a33 49%,#5f9a3a 100%)',
-  'linear-gradient(180deg,#0b1222 0%,#1b2236 70%,#e2464688 71%,#141417 100%)',
-];
-const SPOTS = [['5%', '9%', -6, 40], ['47%', '4%', 4, 30], ['14%', '50%', 2, 41], ['55%', '52%', -3, 34]];
-const TANK = `<svg viewBox="0 0 150 190" aria-hidden="true"><rect x="18" y="0" width="114" height="34" rx="8" fill="#2a1512"/><rect x="58" y="-4" width="34" height="12" rx="4" fill="#3a1e18"/><rect x="10" y="30" width="130" height="160" rx="14" fill="#1c0f0d"/><rect x="10" y="70" width="130" height="10" fill="#2c1714"/><rect x="10" y="150" width="130" height="10" fill="#2c1714"/></svg>`;
 function Home() {
   let rolls = [];
+  const sideOf = (roll) => (roll.mode === 'larp' ? 'Darkroom' : roll.mode === 'grain' ? 'Edit' : 'Pick a side');
   return {
     title: [],
     mount(root) {
-      const table = h('div.scene.lighttable', {}, ...PRINTS.map((bg, i) => h('div.print', { style: { left: SPOTS[i][0], top: SPOTS[i][1], width: `${SPOTS[i][3]}%`, '--rot': `${SPOTS[i][2]}deg`, background: bg, animationDelay: `${i * 60}ms` } })),
-        h('div.loupe'));
-      const nowIn = h('div.nowin');
-      const grain = h('button.mode.grain', { nav: true, class: 'mode grain want', onclick: () => go(Importer('grain')) },
-        table, nowIn,
-        h('div.cap', {}, h('div.kick', {}, 'See every frame as you go'), h('h2', {}, 'Edit with film'), h('p', {}, 'Bring in a roll, try films on it and fine-tune each frame before you print.')));
-      const shelf = h('div.loaded');
-      const tag = h('div.waiting');
-      const larp = h('button.mode.larp', { nav: true, onclick: () => go(LarpLoad()) },
-        h('div.scene.safelight', {}, h('div.lamp'), h('div.bench'), shelf, Object.assign(h('div.tank'), { innerHTML: TANK }), tag),
-        h('div.cap', {}, h('div.kick', {}, 'No peeking until it’s developed'), h('h2', {}, 'Shoot blind'), h('p', {}, 'Load a film, import without looking and see the roll when it comes out of the tank.')));
       const recent = h('div.recent', {}, h('div.empty', {}, 'Loading rolls…'));
-      root.append(h('div.home', {}, grain, larp, h('div.side', {},
-        h('h3', {}, 'Your rolls'), recent,
+      const start = h('button.newroll', { nav: true, class: 'newroll want', onclick: () => go(Importer()) },
+        h('span.plus', {}, '+'), h('span.tx', {}, h('b', {}, 'Start a new roll'), h('span', {}, 'Bring in photos from a card, a folder or a few files')));
+      root.append(h('div.home2', {}, start, h('h3', {}, 'Your rolls'), recent,
         h('div.row3', {},
           h('button.btn.small', { nav: true, onclick: () => openOverlay(SettingsSheet()) }, 'Settings'),
           h('button.btn.small', { nav: true, onclick: () => openOverlay(UpdateSheet()) }, 'Updates'),
-          h('button.btn.small', { nav: true, onclick: () => openOverlay(CreditsSheet()) }, 'Credits')))));
+          h('button.btn.small', { nav: true, onclick: () => openOverlay(CreditsSheet()) }, 'Credits'))));
       if (SETTINGS.updateWaiting) setTimeout(() => markUpdate(SETTINGS.updateWaiting), 0);
-      api.rolls().then(async (r) => {
+      api.rolls().then((r) => {
         rolls = r;
         const items = (dir, roll) => [['Open', () => openRoll(dir, roll)], ['Show in folder', () => api.open(dir)], [`Delete ${roll.name}…`, () => deleteRoll(dir, roll, () => go(Home())), true]];
         const thumbOf = (dir, roll) => {
           const t = h('span.rthumb');
-          if (roll.mode === 'larp' && !roll.developed) t.append(canImg(byKey(roll.stock), 'can-img tiny'));
-          else if (roll.mode === 'larp') { t.classList.add('strip'); scanUrls(dir, 3).then((u) => t.append(...u.map((src) => h('img', { src, alt: '' })))); }
-          else { t.classList.add('cover'); cover(dir, roll).then((src) => { if (src) t.append(h('img', { src, alt: '' })); else t.append(canImg(byKey(roll.stock), 'can-img tiny')); }); }
+          const st = byKey(roll.stock) || STOCKS[0];
+          if (roll.mode === 'larp' && !roll.developed) t.append(canImg(st, 'can-img tiny'));
+          else if (roll.mode === 'larp') { t.classList.add('sthumb'); scanUrls(dir, 3).then((u) => t.append(...u.map((src) => h('img', { src, alt: '' })))); }
+          else { t.classList.add('cover'); cover(dir, roll).then((src) => { if (src) t.append(h('img', { src, alt: '' })); else t.append(canImg(st, 'can-img tiny')); }); }
           return t;
         };
-        recent.replaceChildren(...(r.length ? r.slice(0, 30).map(({ dir, roll }, n) => h('div.rollwrap', { style: { animationDelay: `${Math.min(n, 8) * 35}ms` } }, h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll), oncontextmenu: (e) => popAt(items(dir, roll), e) },
+        recent.replaceChildren(...(r.length ? r.slice(0, 40).map(({ dir, roll }, n) => h('div.rollwrap', { style: { animationDelay: `${Math.min(n, 8) * 35}ms` } }, h('button.rollrow', { nav: true, 'data-dir': dir, onclick: () => openRoll(dir, roll), oncontextmenu: (e) => popAt(items(dir, roll), e) },
           thumbOf(dir, roll),
-          h('span.n', {}, roll.name), h(`span.t${roll.mode === 'larp' ? '.larp' : ''}`, {}, roll.mode === 'larp' ? 'Shoot blind' : 'Edit'),
-          h('span.m', {}, `${byKey(roll.stock).short} · ${roll.frames ? roll.frames.length : 0} ${roll.mode === 'larp' && !roll.developed ? 'shots · waiting' : 'frames'}`)),
+          h('span.n', {}, roll.name), h(`span.t${roll.mode === 'larp' ? '.larp' : ''}`, {}, sideOf(roll)),
+          h('span.m', {}, `${roll.mode === 'larp' && !roll.developed ? `${(roll.frames || []).length} exposures · not developed` : `${(roll.frames || []).length} frames${roll.mode === 'new' || !roll.stock ? '' : ' · ' + byKey(roll.stock).short}`}`)),
           h('button.more', { title: 'More', 'aria-label': `More for ${roll.name}`, onclick: (e) => popAt(items(dir, roll), e) }, '⋯'))) :
-          [h('div.empty', {}, 'No rolls yet. Pick a side to bring one in.')]));
-        // the light table: your latest frames, where there are some
-        const edits = r.filter((x) => x.roll.mode !== 'larp' || x.roll.developed).slice(0, 4);
-        const urls = (await Promise.all(edits.map((x) => cover(x.dir, x.roll)))).filter(Boolean);
-        const prints = table.querySelectorAll('.print');
-        urls.forEach((u, i) => { prints[i].style.background = `#ddd center / cover url(${u})`; });
-        const lastEdit = r.find((x) => x.roll.mode !== 'larp');
-        if (lastEdit) nowIn.replaceChildren(canImg(byKey(lastEdit.roll.stock), 'can-img tiny'), h('span', {}, `${lastEdit.roll.name} in ${byKey(lastEdit.roll.stock).name}`));
-        else nowIn.remove();
-        // the safelit room: the roll in the tank, or the last film you loaded
-        const waiting = r.find((x) => x.roll.mode === 'larp' && !x.roll.developed);
-        const lastBlind = waiting || r.find((x) => x.roll.mode === 'larp');
-        const film = lastBlind ? byKey(lastBlind.roll.stock) : byKey(SETTINGS.lastFilm?.stock || 'portra400') || STOCKS[0];
-        shelf.append(canImg(film, 'can-img'));
-        if (waiting) tag.textContent = `${waiting.roll.name} · ${waiting.roll.frames.length} shots, not developed`; else tag.remove();
+          [h('div.empty', {}, 'No rolls yet. Start one above.')]));
       });
     },
     hints: () => [['dpad', 'Move', null], ['a', 'Open'], '|', ['menu', 'Menu', 'menu']],
@@ -276,6 +246,7 @@ function Home() {
         const dir = screenEl.querySelector('.rollrow.focus')?.dataset.dir;
         const hit = dir && rolls.find((x) => x.dir === dir);
         openOverlay(Menu('Larproom', [
+          ['Start a new roll', () => go(Importer())],
           ...(hit ? [[`Open ${hit.roll.name}`, () => openRoll(hit.dir, hit.roll)], [`Delete ${hit.roll.name}…`, () => deleteRoll(hit.dir, hit.roll, () => go(Home()))]] : []),
           ['Open the Rolls folder', () => api.open(INFO.rolls)],
           ['Quit', () => api.quit()],
@@ -287,13 +258,34 @@ function Home() {
   };
 }
 function openRoll(dir, roll) {
-  if (roll.mode === 'larp') go(roll.developed ? LarpResults(dir, roll) : LarpDevelop(dir, roll));
-  else go(GrainLab(dir, roll));
+  if (roll.mode === 'larp') go(Darkroom(dir, roll));
+  else if (roll.mode === 'grain') go(GrainLab(dir, roll));
+  else go(Side(dir, roll));
+}
+// a roll is either an Edit roll or a Darkroom roll, and stays that way
+function Side(dir, roll) {
+  async function pick(mode) {
+    roll.mode = mode;
+    if (mode === 'grain') roll.stock = roll.stock || SETTINGS.lastStock || STOCKS[0].key;
+    await api.saveRoll(dir, roll);
+    openRoll(dir, roll);
+  }
+  const n = (roll.frames || []).length;
+  return {
+    title: ['New roll', roll.name],
+    mount(root) {
+      root.append(h('div.pageform.sides', {}, h('h1', {}, `${roll.name} is in`), h('p.sub', {}, `${n} photo${n === 1 ? '' : 's'}. How do you want to work on ${n === 1 ? 'it' : 'them'}? A roll stays on the side you pick.`),
+        h('div.sidecards', {},
+          h('button.sidecard.edit', { nav: true, class: 'sidecard edit want', onclick: () => pick('grain') }, h('div.kick', {}, 'See every frame as you go'), h('h2', {}, 'Edit'), h('p', {}, 'A photo editor built around film. Try a stock on every frame, fine-tune with sliders and export.')),
+          h('button.sidecard.dark', { nav: true, onclick: () => pick('larp') }, h('div.kick', {}, 'No peeking until it’s developed'), h('h2', {}, 'Darkroom'), h('p', {}, 'Develop the roll blind on one strip of film. Pick a stock, push or pull, develop, then cull and print.')))));
+    },
+    hints: () => [['dpad', 'Move', null], ['a', 'Choose'], ['b', 'Home']],
+    back: () => go(Home()),
+  };
 }
 
-// ---------- IMPORT (Edit with film shows what's on the card; Shoot blind only counts it)
-function Importer(mode, film) {
-  const larp = mode === 'larp';
+// ---------- IMPORT: from a card by the day, or a folder or some photos; then pick a side
+function Importer() {
   let cards = null, picked = new Set();
   const days = [];      // { key, label, files, fresh }
   let body;
@@ -323,7 +315,7 @@ function Importer(mode, film) {
     }
     const n = chosen().length;
     body.append(h('div.row3', { style: { gridTemplateColumns: '2fr 1fr 1fr', padding: 0 } },
-      h('button.btn.primary', { nav: true, class: 'btn primary want', disabled: !n, onclick: () => n && importCard() }, n ? `Bring in ${n} ${larp ? 'exposures' : 'photos'}` : 'Pick a day'),
+      h('button.btn.primary', { nav: true, class: 'btn primary want', disabled: !n, onclick: () => n && importCard() }, n ? `Bring in ${n} photos` : 'Pick a day'),
       h('button.btn', { nav: true, onclick: importFolder }, 'Folder or photos'),
       h('button.btn', { nav: true, onclick: scan }, 'Look again')));
   }
@@ -334,22 +326,20 @@ function Importer(mode, film) {
     const rolls = [...new Set(d.files.filter((f) => f.importedIn).map((f) => f.importedIn))];
     const where = rolls.length ? ` in ${rolls.slice(0, 2).join(', ')}${rolls.length > 2 ? '\u2026' : ''}` : '';
     if (!d.fresh) return picked.has(d.key) ? `all ${d.files.length} again (already${where})` : `${d.files.length} already${where}`;
-    if (larp) return `${d.fresh} new exposures`;
     return `${d.fresh} new${d.files.length > d.fresh ? ` \u00B7 ${d.files.length - d.fresh} already${where}` : ''}`;
   }
   function paintKeep() { const i = [...body.querySelectorAll('[data-nav]')].indexOf(body.querySelector('.focus')); paint(); const all = body.querySelectorAll('[data-nav]'); setFocus(all[Math.max(0, i)]); }
   async function scan() { cards = null; paint(); cards = await api.cards(); group(); paint(); focusFirst(body); }
   function meta() {
-    return larp ? { mode: 'larp', stock: film.stock, push: film.push, date: film.date, wb: 'film', border: 'strip', crop: 'orig', halation: 1, scan: SETTINGS.scan || 'neutral', developed: false }
-      : { mode: 'grain', stock: SETTINGS.lastStock || STOCKS[0].key, push: 0, date: false, wb: 'shot', border: 'none', crop: 'orig', halation: 1, scan: 'neutral' };
+    return { mode: 'new', stock: SETTINGS.lastStock || STOCKS[0].key, push: 0, date: false, wb: 'shot', border: 'none', crop: 'orig', halation: 1, scan: 'neutral' };
   }
   async function make(files, copy) {
-    const prog = openOverlay(larp ? RollProgress('wind', `${files.length} exposures`, byKey(film.stock)) : Progress(copy ? 'Copying from the card' : 'Making the roll', `${files.length} files`));
+    const prog = openOverlay(Progress(copy ? 'Copying from the card' : 'Making the roll', `${files.length} files`));
     const off = api.onProgress((p) => prog.set(p.done / p.of, `${p.done} of ${p.of}`));
     try {
       const { dir, roll } = await api.newRoll(meta(), files, copy);
       off(); closeOverlay();
-      if (larp) go(LarpDevelop(dir, roll, true)); else openRoll(dir, roll);
+      go(Side(dir, roll));
     } catch (e) { off(); closeOverlay(); toast('Import failed: ' + e.message, 5000); }
   }
   function importCard() {
@@ -362,18 +352,17 @@ function Importer(mode, film) {
     make(r.files, false);
   }
   return {
-    larp, title: [larp ? 'Shoot blind' : 'Edit with film', larp ? 'Load the camera' : 'Bring in a roll'],
+    title: ['New roll', 'Bring in photos'],
     mount(root) {
       body = h('div');
-      root.append(h('div.pageform', {}, h('h1', {}, larp ? 'What did you shoot?' : 'Bring in a roll'),
-        h('p.sub', {}, larp ? `Film loaded: ${byKey(film.stock).brand} ${byKey(film.stock).name}${film.push ? `, ${fmtPush(film.push).toLowerCase()}` : ''}. Pick the days to develop. You won't see them until they come out of the tank.`
-          : 'Photos on your card, by the day they were taken. Days with new photos are picked for you. A day that\u2019s already in a roll can still be picked to bring it in again. Photos from a card are copied into the roll; photos from a folder stay where they are.'),
+      root.append(h('div.pageform', {}, h('h1', {}, 'Bring in photos'),
+        h('p.sub', {}, 'Photos on your card, by the day they were taken. Days with new photos are picked for you. A day that\u2019s already in a roll can still be picked to bring it in again. Photos from a card are copied into the roll; photos from a folder stay where they are.'),
         body));
       scan();
     },
     hints: () => [['dpad', 'Move', null], ['a', 'Choose'], ['b', 'Back'], '|', ['view', 'Folder or photos', 'view']],
     actions(a) { if (a === 'view') { importFolder(); return; } return false; },
-    back: () => go(larp ? LarpLoad(film) : Home()),
+    back: () => go(Home()),
   };
 }
 function Progress(title, sub) {
@@ -446,11 +435,16 @@ function GrainLab(dir, roll) {
   let canvas, badge, busy, strip, shelf, panel, stockIdx = Math.max(0, STOCKS.findIndex((s) => s.key === roll.stock));
   let shown = null, original = null, rendering = false, again = false, saveT, fade = false, ghost;
   const thumbs = new Map();
+  const adj = (name, key, grp) => ({ name, grp, get: () => frames[idx]?.adj?.[key] || 0, set: (v) => { const f = frames[idx]; v = Math.round(clamp(v, -100, 100)); if (v) (f.adj ||= {})[key] = v; else if (f.adj) { delete f.adj[key]; if (!Object.keys(f.adj).length) delete f.adj; } }, min: -100, max: 100, def: 0, speed: 70, fmt: (v) => (v > 0 ? `+${v}` : `${v}`), ticks: ['−100', '0', '+100'] });
   const SETTINGS_LIST = [
-    { name: 'Exposure', get: () => frames[idx]?.ev || 0, set: (v) => { frames[idx].ev = Math.round(clamp(v, -3, 3) * 100) / 100; }, min: -3, max: 3, speed: 2.2, fmt: fmtEV, ticks: ['−3', '0', '+3'] },
-    { name: 'Push / Pull', get: () => roll.push || 0, set: (v) => { roll.push = clamp(Math.round(v), -2, 3); }, min: -2, max: 3, step: 1, fmt: fmtPush, ticks: ['−2', '0', '+3'] },
-    { name: 'Halation', get: () => roll.halation ?? 1, set: (v) => { roll.halation = Math.round(clamp(v, 0, 2) * 100) / 100; }, min: 0, max: 2, speed: 1.4, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`), ticks: ['Off', 'Stock', '2×'] },
+    { name: 'Exposure', grp: 'Light', get: () => frames[idx]?.ev || 0, set: (v) => { frames[idx].ev = Math.round(clamp(v, -3, 3) * 100) / 100; }, min: -3, max: 3, def: 0, speed: 2.2, fmt: fmtEV, ticks: ['−3', '0', '+3'] },
+    adj('Contrast', 'contrast'), adj('Highlights', 'highlights'), adj('Shadows', 'shadows'), adj('Whites', 'whites'), adj('Blacks', 'blacks'),
+    { ...adj('Temperature', 'temp', 'Colour'), ticks: ['Cool', '0', 'Warm'] }, { ...adj('Tint', 'tint'), ticks: ['Green', '0', 'Magenta'] }, adj('Saturation', 'sat'),
+    { name: 'Push / Pull', grp: 'Film', get: () => roll.push || 0, set: (v) => { roll.push = clamp(Math.round(v), -2, 3); }, min: -2, max: 3, def: 0, step: 1, fmt: fmtPush, ticks: ['−2', '0', '+3'] },
+    { name: 'Grain', get: () => roll.grain ?? 1, set: (v) => { roll.grain = Math.round(clamp(v, 0, 2) * 100) / 100; }, min: 0, max: 2, def: 1, speed: 1.4, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`), ticks: ['Off', 'Stock', '2×'] },
+    { name: 'Halation', get: () => roll.halation ?? 1, set: (v) => { roll.halation = Math.round(clamp(v, 0, 2) * 100) / 100; }, min: 0, max: 2, def: 1, speed: 1.4, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`), ticks: ['Off', 'Stock', '2×'] },
   ];
+  SETTINGS_LIST.forEach((s, i) => { if (i && !s.grp) s.grp = SETTINGS_LIST[i - 1].grp; });
   let stepAcc = 0;
   const stock = () => STOCKS[stockIdx];
   const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api.saveRoll(dir, roll), 400); };
@@ -562,13 +556,14 @@ function GrainLab(dir, roll) {
       ...SETTINGS_LIST.map((st, i) => {
         const v = st.get(), f = (v - st.min) / (st.max - st.min);
         const knob = h('span.knob', { style: { left: `${f * 100}%` } });
-        const zero = h('span.zero', { style: { left: `${((st.name === 'Halation' ? 1 : 0) - st.min) / (st.max - st.min) * 100}%` } });
+        const zero = h('span.zero', { style: { left: `${((st.def || 0) - st.min) / (st.max - st.min) * 100}%` } });
         const track = h('div.track', {}, zero, knob, h('div.ticks', {}, ...st.ticks.map((t) => h('span', {}, t))));
         const drag = (e) => { const r = track.getBoundingClientRect(); st.set(st.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (st.max - st.min)); setting = i; changed(i); };
         track.addEventListener('pointerdown', (e) => { track.setPointerCapture(e.pointerId); drag(e); track.onpointermove = drag; });
         track.addEventListener('pointerup', () => { track.onpointermove = null; });
-        return h(`div.set${i === setting ? '.cur' : ''}`, { onclick: () => { setting = i; paintPanel(); } }, h('div.h', {}, st.name, h('b.num', {}, st.fmt(v))), track);
-      }),
+        const row = h(`div.set${i === setting ? '.cur' : ''}`, { onclick: () => { if (setting !== i) { setting = i; paintPanel(); } }, ondblclick: () => { st.set(st.def || 0); setting = i; changed(i); } }, h('div.h', {}, st.name, h('b.num', {}, st.fmt(v))), track);
+        return i === 0 || SETTINGS_LIST[i - 1].grp !== st.grp ? [h('div.grp', {}, st.grp), row] : [row];
+      }).flat(),
       h('div.looks', {},
         h('span.pill', {}, `Crop ${roll.crop === 'orig' ? 'as shot' : roll.crop}`),
         h('span.pill', {}, { none: 'No border', white: 'White print', strip: 'Film strip' }[roll.border]),
@@ -576,8 +571,9 @@ function GrainLab(dir, roll) {
         h('span.pill', {}, { shot: 'WB as shot', film: 'WB: film', tungsten: 'WB: tungsten' }[roll.wb])),
     );
     if (cardKey !== s.key) { if (cardKey) replay(card, 'swap'); cardKey = s.key; }
+    panel.querySelector('.set.cur')?.scrollIntoView({ block: 'nearest' });
   }
-  function changed(i) { save(); paintPanel(); if (i === 1) refreshThumb(); draw(); }
+  function changed(i) { save(); paintPanel(); if (SETTINGS_LIST[i]?.name === 'Push / Pull') refreshThumb(); draw(); }
   function toFrame(i, fromStrip) {
     if (!frames.length) return;
     idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null; fade = true;
@@ -619,10 +615,10 @@ function GrainLab(dir, roll) {
     { ic: '⚑', name: 'Mark', v: { fav: 'Favorite', skip: 'Skip' }[frames[idx]?.mark] || 'None', run: () => openOverlay(Picker('Mark this frame', [['fav', '★ Favorite'], ['skip', '✕ Skip when developing'], ['none', 'No mark']], frames[idx]?.mark || 'none', (v) => { frames[idx].mark = v === 'none' ? null : v; refreshThumb(idx); save(); })) },
   ];
 
-  function developRoll() {
-    const todo = frames.map((f, i) => [f, i]).filter(([f]) => f.mark !== 'skip');
-    openOverlay(Confirm('Develop the roll?', `${todo.length} frames on ${stock().brand} ${stock().name}${roll.push ? `, ${fmtPush(roll.push).toLowerCase()}` : ''}, full size, into ${roll.name}/Developed. Skipped frames stay out.`, 'Develop', async () => {
-      const prog = openOverlay(Progress('Developing', `0 of ${todo.length}`));
+  function developRoll(only) {
+    const todo = only ? [[frames[idx], idx]] : frames.map((f, i) => [f, i]).filter(([f]) => f.mark !== 'skip');
+    openOverlay(Confirm(only ? 'Export this photo?' : 'Export the roll?', `${todo.length} frame${todo.length === 1 ? '' : 's'} on ${stock().brand} ${stock().name}${roll.push ? `, ${fmtPush(roll.push).toLowerCase()}` : ''}, full size, into ${roll.name}/Developed.${only ? '' : ' Skipped frames stay out.'}`, 'Export', async () => {
+      const prog = openOverlay(Progress('Exporting', `0 of ${todo.length}`));
       const out = `${dir}${SEP}Developed`;
       let n = 0;
       try {
@@ -638,13 +634,13 @@ function GrainLab(dir, roll) {
           prog.set(n / todo.length, `${n} of ${todo.length}${eta(t0, n, todo.length)}`);
         });
         closeOverlay();
-        openOverlay(Confirm('Developed', `${n} frames are in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
-      } catch (e) { closeOverlay(); toast('Developing stopped: ' + e.message, 6000); }
+        openOverlay(Confirm('Exported', `${n} frame${n === 1 ? '' : 's'} in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
+      } catch (e) { closeOverlay(); toast('Export stopped: ' + e.message, 6000); }
     }));
   }
 
   return {
-    title: ['Edit with film', roll.name],
+    title: ['Edit', roll.name],
     mount(root) {
       canvas = h('canvas'); ghost = h('canvas.ghost'); badge = h('div.badge'); busy = h('div.busy');
       const view = h('div.view', {}, canvas, ghost, badge, busy);
@@ -701,8 +697,11 @@ function GrainLab(dir, roll) {
       if (a === 'wheel') { if (v.phase === 'open') openOverlay(Wheel(wheelSlots(), v.sticky)); return; }
       if (a === 'view') { openOverlay(RollGrid(frames, thumbs, idx, (i) => toFrame(i))); return; }
       if (a === 'menu') {
-        openOverlay(Menu('Edit with film', [
-          ['Develop roll…', developRoll],
+        openOverlay(Menu('Edit', [
+          ['Export this photo…', () => developRoll(true)],
+          ['Export the roll…', () => developRoll()],
+          ['Reset this photo’s adjustments', () => { const f = frames[idx]; delete f.adj; f.ev = 0; changed(); }],
+          ['Copy this photo’s adjustments to every photo', () => { const f = frames[idx]; frames.forEach((g) => { if (g !== f) { g.ev = f.ev || 0; if (f.adj) g.adj = { ...f.adj }; else delete g.adj; } }); changed(); toast('Copied to every photo.'); }],
           [`Scan style: ${{ neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[roll.scan || 'neutral']}`, () => openOverlay(Picker('Scan style', [['neutral', 'Neutral'], ['warm', 'Warm & soft'], ['cool', 'Cool & crisp']], roll.scan || 'neutral', (s) => { roll.scan = s; changed(); }))],
           ['Settings', () => openOverlay(SettingsSheet())],
           ['Home', () => go(Home())],
@@ -877,7 +876,7 @@ function StockBrowser(cur, pick, preview) {
       const body = h('div.fbody', {}, ...SHELVES.map(([label], i) => {
         const list = STOCKS.filter((s) => shelfOf(s) === i);
         if (!list.length) return null;
-        const row = h('div.frow', { onwheel: (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } } }, ...list.map((s) => can(s, 'shelf')));
+        const row = h('div.fr', { onwheel: (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } } }, ...list.map((s) => can(s, 'shelf')));
         return h('div.fshelf', {}, h('div.fl', {}, label), row, h('div.glass'));
       }));
       root = h('div.fridge', {}, door, h('div.fcase', {}, body), h('div.fside', {}, pv, info, loadBtn));
@@ -1012,140 +1011,6 @@ function CreditsSheet() {
 }
 
 // ---------- LARPLAB: load the film
-function LarpLoad(prev) {
-  const film = prev || { stock: SETTINGS.larpStock || 'portra400', push: 0, date: false };
-  let rows, can;
-  function paint() {
-    const s = byKey(film.stock);
-    can.replaceChildren(canImg(s, 'can-img large'), h('div', {}, h('div', { style: { color: 'var(--dim)', fontSize: '13px', letterSpacing: '0.12em', textTransform: 'uppercase' } }, s.brand),
-      h('div', { style: { fontSize: '30px', fontWeight: 800 } }, s.name), h('div', { style: { color: 'var(--dim)' } }, `${s.note} · ISO ${s.iso} · ${s.process}`)));
-    const f = [...rows.querySelectorAll('[data-nav]')].indexOf(rows.querySelector('.focus'));
-    rows.replaceChildren(
-      h('button.loadrow', { nav: true, 'data-row': 'stock', onclick: () => openOverlay(StockBrowser(film.stock, (k) => { film.stock = k; paint(); })) }, h('span.k', {}, 'Film'), h('span.v', {}, `‹  ${s.name}  ›`)),
-      h('button.loadrow', { nav: true, 'data-row': 'push', onclick: () => { film.push = film.push >= 3 ? -2 : film.push + 1; paint(); } }, h('span.k', {}, 'Develop at'), h('span.v', {}, `‹  ${fmtPush(film.push)}  ›`)),
-      h('button.loadrow', { nav: true, 'data-row': 'date', onclick: () => { film.date = !film.date; paint(); } }, h('span.k', {}, 'Date stamp'), h('span.v', {}, film.date ? 'On' : 'Off')),
-      h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: () => { SETTINGS.larpStock = film.stock; saveSettings(); go(Importer('larp', film)); } }, 'Load the film'));
-    setFocus(rows.querySelectorAll('[data-nav]')[Math.max(0, f)]);
-  }
-  const rowOf = () => rows.querySelector('.focus')?.dataset.row;
-  function step(d) {
-    const r = rowOf();
-    if (r === 'stock') { const i = STOCKS.findIndex((s) => s.key === film.stock); film.stock = STOCKS[(i + d + STOCKS.length) % STOCKS.length].key; paint(); return true; }
-    if (r === 'push') { film.push = clamp(film.push + d, -2, 3); paint(); return true; }
-    if (r === 'date') { film.date = !film.date; paint(); return true; }
-    return false;
-  }
-  return {
-    larp: true, title: ['Shoot blind', 'Load film'],
-    mount(root) {
-      can = h('div.can'); rows = h('div');
-      root.append(h('div.pageform', {}, h('h1', {}, 'Load film'), h('p.sub', {}, 'Pick the film and how the lab should develop it. After this you won’t see a frame until the roll is developed. The lab sets each frame’s exposure for you, like a scanner would.'), can, rows));
-      paint();
-    },
-    hints: () => [['updown', 'Move', null], ['leftright', 'Change', null], ['bumpers', 'Film', null], ['a', 'Choose'], ['b', 'Home']],
-    actions(a) {
-      if (a === 'left' && step(-1)) return;
-      if (a === 'right' && step(1)) return;
-      if (a === 'lb' || a === 'rb') { const i = STOCKS.findIndex((s) => s.key === film.stock); film.stock = STOCKS[(i + (a === 'rb' ? 1 : -1) + STOCKS.length) % STOCKS.length].key; input.rumble(0.18, 0, 25); paint(); replay(can.firstChild, 'swap'); return; }
-      if (a === 'left' || a === 'right') return;
-      return false;
-    },
-    back: () => go(Home()),
-  };
-}
-
-// ---------- LARPLAB: the tank
-// what the lab actually does to each kind of film, and for about how long (minutes). The first step is the one pushing stretches.
-const PROCESS_STEPS = {
-  'C-41': [['Pre-wash', 1], ['Developer', 3.25], ['Bleach-fix', 6.5], ['Wash', 3], ['Stabilizer', 1]],
-  'E-6': [['First developer', 6], ['Wash', 2], ['Reversal', 2], ['Colour developer', 6], ['Pre-bleach', 2], ['Bleach', 6], ['Fixer', 4], ['Wash', 4], ['Final rinse', 1]],
-  'B&W': [['Developer', 8], ['Stop bath', 1], ['Fixer', 5], ['Wash', 10], ['Wetting agent', 1]],
-  'K-14': [['Backing removal', 1], ['First developer', 3], ['Red re-exposure', 1], ['Cyan developer', 4], ['Blue re-exposure', 1], ['Yellow developer', 4], ['Magenta developer', 4], ['Bleach', 5], ['Fixer', 4], ['Wash', 3]],
-};
-function processSteps(stock, push) {
-  const base = PROCESS_STEPS[stock.process] || PROCESS_STEPS[stock.process === 'X-Pro' ? 'C-41' : stock.kind === 'bw' ? 'B&W' : 'C-41'];
-  const devAt = base.findIndex(([n]) => /developer/i.test(n));
-  return base.map(([n, m], i) => [n, i === devAt ? m * Math.pow(1.35, push || 0) : m]);
-}
-function LarpDevelop(dir, roll, fresh) {
-  const s = byKey(roll.stock);
-  const frames = roll.frames || [];
-  const steps = processSteps(s, roll.push);
-  const total = steps.reduce((t, [, m]) => t + m, 0) * 60;    // seconds on the clock
-  let scene, timer, note, btn, chips, running = false, quiet = false;
-  const fmtT = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-  // where the roll is in the process, for a fraction p of the real work done
-  function paintStep(p) {
-    let t = p * total, at = steps.length - 1, inStep = 1;
-    for (let i = 0, acc = 0; i < steps.length; i++) { const d = steps[i][1] * 60; if (t < acc + d) { at = i; inStep = (t - acc) / d; break; } acc += d; }
-    timer.textContent = fmtT(total * (1 - p));
-    chips.forEach((c, i) => { c.classList.toggle('done', i < at || p >= 1); c.classList.toggle('now', i === at && p < 1); c.style.setProperty('--f', i < at ? 1 : i === at ? inStep : 0); });
-    if (p < 1) note.textContent = `Step ${at + 1} of ${steps.length}: ${steps[at][0]}${at === 0 && roll.push ? ` (${fmtPush(roll.push).toLowerCase()}, ${roll.push > 0 ? 'longer' : 'shorter'})` : ''}`;
-    return at;
-  }
-  async function run() {
-    if (running) return; running = true;
-    btn.textContent = 'Skip the show'; btn.onclick = () => { quiet = true; scene.classList.add('fast'); btn.disabled = true; btn.textContent = 'Developing…'; };
-    scene.classList.add('dev'); paintHints();
-    // the clock follows the real work: frames done, plus a guess at how far into the next one we are
-    let done = 0, t0 = performance.now(), lastAt = t0, shownP = 0, step = -1;
-    const tick = setInterval(() => {
-      const now = performance.now(), per = done ? (lastAt - t0) / done : 4000;
-      const est = Math.min(done + 1, done + Math.min(0.95, (now - lastAt) / per)) / frames.length;
-      shownP = Math.max(shownP, Math.min(est, (done + 0.97) / frames.length));
-      const at = paintStep(shownP);
-      if (at !== step) { step = at; if (!quiet) sfx('click'); }
-    }, 100);
-    const agitate = setInterval(() => { if (quiet || !/developer|bleach|fix/i.test(steps[Math.max(0, step)][0])) return; replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh'); }, 2600);
-    replay(scene.querySelector('.tank'), 'agitate'); input.rumble(0.55, 0.35, 420); sfx('slosh');
-    try {
-      for (let i = 0; i < frames.length; i++) {
-        const f = frames[i];
-        const r = await lab.developPreview(framePath(dir, f), roll, f, s);
-        f.autoEV = Math.round(r.ev * 100) / 100;
-        f.taken = r.meta.timestamp && +r.meta.timestamp > 0 ? +r.meta.timestamp : f.time;
-        const c = render.shape(lab.toCanvas(r), 0, 'orig');
-        if (roll.date) render.stamp(c, f.taken);
-        await api.writeFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`, await render.jpeg(c, 0.9));
-        done = i + 1; lastAt = performance.now();
-      }
-      roll.developed = true; roll.developedAt = Date.now();
-      await api.saveRoll(dir, roll);
-      clearInterval(tick); clearInterval(agitate);
-      paintStep(1); sfx('ding'); input.rumble(0.3, 0.6, 160);
-      scene.classList.add('done'); note.textContent = 'Fixed and rinsed. Hanging it up to dry…';
-      await new Promise((r) => setTimeout(r, quiet || REDUCED ? 150 : 1100));
-      go(LarpResults(dir, roll, !quiet));
-    } catch (e) {
-      clearInterval(tick); clearInterval(agitate); running = false;
-      scene.classList.remove('dev'); btn.disabled = false; btn.textContent = 'Try again'; btn.onclick = run;
-      toast('The lab stopped: ' + e.message, 6000);
-    }
-  }
-  return {
-    larp: true, title: ['Shoot blind', roll.name],
-    mount(root) {
-      timer = h('div.timer', {}, fmtT(total));
-      const counter = h('div.counter', {}, h('span.k', {}, 'Shots'), h('span.v', {}, fresh ? '0' : String(frames.length)));
-      scene = h('div.darkroom', {}, h('div.lamp'), h('div.bench'),
-        h('div.loadcan', {}, canImg(s, 'can-img')), Object.assign(h('div.tank'), { innerHTML: TANK }), timer, counter);
-      chips = steps.map(([n, m]) => h('div.pstep', { title: `${n}, about ${Math.round(m * 10) / 10} min`, style: { flexGrow: m } }, h('span', {}, n)));
-      note = h('p.sub.dnote', {}, `${frames.length} exposures on ${s.brand} ${s.name}, ${s.process === 'X-Pro' ? 'slide film cross-processed in C-41' : s.process}${roll.push ? `, ${fmtPush(roll.push).toLowerCase()}` : ''}.`);
-      btn = h('button.btn.primary', { nav: true, style: { width: '100%', height: '60px', fontSize: '18px' }, onclick: run }, 'Develop');
-      root.append(h('div.pageform.devform', {}, h('h1', {}, `${roll.name} is in the canister`), scene, h('div.psteps', {}, ...chips), note, btn));
-      // the roll just came off the card: count the shots onto the canister
-      if (fresh && !REDUCED) {
-        scene.classList.add('loading');
-        const v = counter.querySelector('.v');
-        let n = 0; const st = Math.max(1, Math.ceil(frames.length / 24));
-        const t = setInterval(() => { n = Math.min(frames.length, n + st); v.textContent = String(n); replay(v, 'tick'); sfx('click'); if (n >= frames.length) { clearInterval(t); input.rumble(0.2, 0, 40); } }, 60);
-      }
-    },
-    hints: () => [['a', running ? 'Skip the show' : 'Develop'], ['b', 'Home']],
-    back: () => { if (!running) go(Home()); },
-  };
-}
-
 // little sounds, made on the spot (off unless turned on in Settings)
 let AC;
 function sfx(kind) {
@@ -1169,22 +1034,23 @@ function sfx(kind) {
   } catch {}
 }
 
-// ---------- LARPLAB: the developed roll, on strips
-function LarpResults(dir, roll, reveal) {
-  const s = byKey(roll.stock);
+// ---------- DARKROOM: one strip, from the canister to the prints
+function Darkroom(dir, roll) {
+  roll.mode = 'larp';
+  roll.stock = roll.stock || SETTINGS.larpStock || 'portra400';
+  if (roll.push == null) roll.push = 0;
+  let s = byKey(roll.stock);
   const frames = roll.frames || [];
-  const scans = new Map(), thumbs = [];
-  let rowIO;
-  let box;
+  const scans = new Map(), thumbs = [], devd = new Set();
   let saveT;
   const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(() => api.saveRoll(dir, roll), 400); };
-  const marks = () => Object.fromEntries(frames.map((f, i) => [i, { rating: f.rating | 0, keep: !!f.keep, cut: !!f.cut }]));
-  const counts = () => ({ kept: frames.filter((f) => f.keep && !f.cut).length, cut: frames.filter((f) => f.cut).length, rated: frames.filter((f) => f.rating && !f.cut).length });
+  const marks = () => Object.fromEntries(frames.map((f, i) => [i, { rating: 0, keep: !!f.keep, cut: !!f.cut }]));
+  const counts = () => ({ kept: frames.filter((f) => f.keep && !f.cut).length, cut: frames.filter((f) => f.cut).length });
+  const isDev = (i) => !!roll.developed || devd.has(i);
   async function loadBitmap(i) {
     const bytes = await api.readFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`);
     return createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
   }
-  // full scans are big, so only a handful stay in memory (a roll can be hundreds of frames); the roll view uses small copies
   async function loadScan(i) {
     if (scans.has(i)) { const c = scans.get(i); scans.delete(i); scans.set(i, c); return c; }
     const bm = await loadBitmap(i);
@@ -1201,84 +1067,103 @@ function LarpResults(dir, roll, reveal) {
     const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, c.width, c.height); bm.close();
     return (thumbs[i] = c);
   }
-  // ---- the roll is one strip; the camera moves along it and toward it. Develop, Cull, Loupe and Print are where the camera sits.
-  const STAGES = [['develop', 'Develop', 'develop'], ['cull', 'Cull', 'cull'], ['loupe', 'Loupe', 'edit'], ['print', 'Print', 'print']];
-  const SETS = [['All frames left', { mode: 'all' }], ['Keepers', { mode: 'picked', keep: true, rate: false, min: 3 }], ['Rated 3/5 or better', { mode: 'picked', keep: false, rate: true, min: 3 }], ['Keepers and 3/5 or better', { mode: 'picked', keep: true, rate: true, min: 3 }]];
-  const FORMATS = [['frames', 'Frames'], ['sheets', 'Contact sheet'], ['both', 'Frames and a contact sheet']];
-  let st, stageI = 0, prevStage = 0, setI = 0, fmtI = 2, rail, cullBox, rates, keepBtn, cutBtn, note, printBox, infoEl, scrub, thumbEl, fillEl, tickEl, tickDirty = true, busy = false, onKey, flyIn = false;
+  // the camera sits at a different place for each step; the strip never changes
+  const STAGES = [['film', 'Film', 'develop'], ['develop', 'Develop', 'develop'], ['cull', 'Cull', 'cull'], ['export', 'Export', 'print']];
+  const SHEETS = [['all', 'Every frame'], ['keep', 'Keepers only'], ['none', 'None']];
+  const FRAMES = [['keep', 'Keepers'], ['cut', 'Cut frames'], ['all', 'Every frame'], ['none', 'None']];
+  let st, stageI = roll.developed ? 2 : 0, running = false, busy = false, onKey;
+  let sheetI = 0, framesI = frames.some((f) => f.keep && !f.cut) ? 0 : 2;
+  let rail, infoEl, filmBox, cullBox, exportBox, devNote, keepBtn, cutBtn, note, scrub, thumbEl, fillEl, tickEl, tickDirty = true, canWrap;
   const stageName = () => STAGES[stageI][0];
-  const mkOf = (i) => ({ [i]: { rating: frames[i].rating | 0, keep: !!frames[i].keep, cut: !!frames[i].cut } });
+  const dark = (() => { const c = new OffscreenCanvas(520, 347), g = c.getContext('2d'); g.fillStyle = '#15110d'; g.fillRect(0, 0, 520, 347); return c; })();
   const domCanvas = (c) => { const cv = h('canvas', { width: c.width, height: c.height }); cv.getContext('2d').drawImage(c, 0, 0); return cv; };
   async function cell(i, hi) {
+    if (!isDev(i)) return domCanvas(render.stripFrame(dark, i, s, { push: roll.push, hole: true }));   // exposed, but nothing to see yet
     let src;
     if (hi) {
       const c = await loadScan(i), k = 840 / Math.max(c.width, c.height);
       src = c;
       if (k < 1) { src = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)); src.getContext('2d').drawImage(c, 0, 0, src.width, src.height); }
     } else src = await loadThumb(i).catch(() => new OffscreenCanvas(520, 347));
-    return domCanvas(render.stripFrame(src, i, s, { push: roll.push, hole: true, marks: mkOf(i) }));
+    return domCanvas(render.stripFrame(src, i, s, { push: roll.push, hole: true, marks: { [i]: marks()[i] } }));
   }
   const blank = (kind) => domCanvas(render.stripFrame(new OffscreenCanvas(520, 347), 0, s, { hole: true, blank: true, tail: kind === 'tail' }));
-  const inSet = (i) => !frames[i].cut && pick(SETS[setI][1]).includes(i);
-  function sets() {   // which frames the Print stage would print
-    const c = { ...SETS[setI][1] }; return pick(c);
-  }
+  const idsOf = (kind) => frames.map((f, i) => i).filter((i) => (kind === 'keep' ? frames[i].keep && !frames[i].cut : kind === 'cut' ? frames[i].cut : kind === 'all'));
+  const frameIds = () => idsOf(FRAMES[framesI][0]), sheetIds = () => idsOf(SHEETS[sheetI][0]);
   function decorate(i, el) {
     if (i < 0 || i >= frames.length) return;
     el.classList.toggle('isCut', !!frames[i].cut);
-    const on = stageName() === 'print';
-    const inn = on && !frames[i].cut && sets().includes(i);
+    const on = stageName() === 'export';
+    const inn = on && frameIds().includes(i);
     el.classList.toggle('out', on && !inn); el.classList.toggle('pin', inn);
-    if (on && inn && !el.querySelector('.pr')) {
-      const pr = h('div.pr', {}, h('i', {}, String(i + 1).padStart(2, '0')));
-      el.append(pr);
-      loadThumb(i).then((t) => { const c = h('canvas', { width: t.width, height: t.height }); c.getContext('2d').drawImage(t, 0, 0); pr.prepend(c); }).catch(() => {});
-    }
-    if (!on || !inn) el.querySelector('.pr')?.remove();
   }
   const decorateAll = () => st.each(decorate);
+  const redrawAll = () => st.each((i) => st.redraw(i));
+  let reT; const redrawSoon = () => { clearTimeout(reT); reT = setTimeout(redrawAll, 150); };
+  function paintCan() { canWrap.replaceChildren(canImg(s, 'can-img')); }
+  const seg = (list, cur, set) => list.map(([, t], i) => h(`button.seg${i === cur ? '.on' : ''}`, { onclick: () => set(i) }, t));
+  function paintFilm() {
+    const n = frames.length;
+    filmBox.querySelector('.fbrand').textContent = s.brand;
+    filmBox.querySelector('.fname').textContent = s.name;
+    filmBox.querySelector('.fnote').textContent = `${s.note} · ISO ${s.iso} · ${s.process}`;
+    filmBox.querySelector('.pv').textContent = fmtPush(roll.push);
+    filmBox.querySelector('.dv').textContent = roll.date ? 'On' : 'Off';
+    filmBox.querySelector('.fcount').textContent = `${n} exposure${n === 1 ? '' : 's'} on the roll. You won’t see them until they’re developed.`;
+    setTop(['Darkroom', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`]);
+  }
+  function setStock(k) {
+    if (running || roll.developed || k === roll.stock) return;
+    roll.stock = k; s = byKey(k); SETTINGS.larpStock = k; saveSettings(); saveSoon();
+    paintCan(); replay(canWrap.firstChild, 'swap'); paintFilm(); redrawSoon(); input.rumble(0.18, 0, 25); sfx('click');
+  }
+  const stepStock = (d) => { const i = STOCKS.findIndex((x) => x.key === roll.stock); setStock(STOCKS[(i + d + STOCKS.length) % STOCKS.length].key); };
+  function setPush(v) { v = clamp(v, -2, 3); if (running || roll.developed || v === roll.push) return; roll.push = v; saveSoon(); paintFilm(); redrawSoon(); sfx('click'); input.rumble(0.1, 0, 20); }
+  function toggleDate() { if (running || roll.developed) return; roll.date = !roll.date; saveSoon(); paintFilm(); sfx('click'); }
   function sync() {
     const f = frames[st.index], c = counts();
-    if (rates) {
-      rates.forEach((e, n) => { e.classList.toggle('on', f.rating === n + 1); e.disabled = !!f.cut; });
+    if (keepBtn) {
       keepBtn.classList.toggle('on', !!f.keep); keepBtn.disabled = !!f.cut;
       cutBtn.textContent = f.cut ? 'Tape it back' : 'Cut it'; cutBtn.classList.toggle('taped', !!f.cut);
       note.textContent = `${frames.length - c.cut} on the strip · ${c.kept} kept · ${c.cut} cut`;
     }
     infoEl.textContent = `Frame ${st.index + 1} of ${frames.length}`;
-    if (printBox) { const ids = sets(); printBox.querySelector('b').textContent = `${SETS[setI][0]}: ${ids.length} of ${frames.length - c.cut} frames`; printBox.querySelector('span').textContent = `Printing as: ${FORMATS[fmtI][1]}`; }
+    if (exportBox) {
+      exportBox.querySelector('.esheet').replaceChildren(...seg(SHEETS, sheetI, (i) => { sheetI = i; sync(); }));
+      exportBox.querySelector('.eframes').replaceChildren(...seg(FRAMES, framesI, (i) => { framesI = i; decorateAll(); sync(); }));
+      const nf = frameIds().length, ns = sheetIds().length;
+      const bits = [nf ? `${nf} frame${nf === 1 ? '' : 's'}` : null, ns ? `a contact sheet of ${ns}` : null].filter(Boolean);
+      exportBox.querySelector('.esum').textContent = bits.length ? `Exporting ${bits.join(' and ')}` : 'Nothing picked yet';
+      exportBox.querySelector('.go').disabled = !bits.length;
+    }
     if (scrub) {
       const at = frames.length > 1 ? st.pos / (frames.length - 1) : 0;
       thumbEl.style.left = fillEl.style.width = `${Math.max(0, Math.min(1, at)) * 100}%`;
       if (tickDirty) { tickDirty = false; tickEl.replaceChildren(...frames.map((fr, i) => (fr.cut || fr.keep ? h(`i.${fr.cut ? 'c' : 'k'}`, { style: { left: `${frames.length > 1 ? i / (frames.length - 1) * 100 : 0}%` } }) : null)).filter(Boolean)); }
     }
-    rail.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === stageI));
-    if (rail.parentNode) rail.parentNode.dataset.stage = stageName();
-    cullBox.classList.toggle('on', stageName() === 'cull'); if (printBox) printBox.classList.toggle('on', stageName() === 'print');
+    const dev = !!roll.developed;
+    rail.querySelectorAll('button').forEach((b, i) => { b.classList.toggle('on', i === stageI); b.classList.toggle('done', dev ? i < 2 : i < stageI); b.disabled = running || (dev ? i < 2 : i > 0); });
+    rail.parentNode.dataset.stage = stageName();
+    filmBox.classList.toggle('on', stageName() === 'film'); devNote.classList.toggle('on', stageName() === 'develop');
+    cullBox.classList.toggle('on', stageName() === 'cull'); exportBox.classList.toggle('on', stageName() === 'export');
+    scrub && scrub.classList.toggle('hide', !dev);
   }
-  function setStage(i) {
-    i = (i + STAGES.length) % STAGES.length; if (i === stageI) return;
-    prevStage = stageI; stageI = i; st.setStage(STAGES[i][2]);
+  function setStage(i, force) {
+    i = Math.max(0, Math.min(STAGES.length - 1, i)); if (i === stageI) return;
+    if (!force && (running || (roll.developed ? i < 2 : i > 0))) return;
+    stageI = i; st.setStage(STAGES[i][2]);
     decorateAll(); sync(); paintHints();
     sfx('click'); input.rumble(0.1, 0, 20);
-    if (STAGES[i][0] === 'print') toast(`${SETS[setI][0]}: ${sets().length} frames`, 1800);
-  }
-  const redo = (i) => st.redraw(i);
-  function rate(n) {
-    const i = st.index, f = frames[i]; if (f.cut || busy) return;
-    tickDirty = true; f.rating = f.rating === n ? 0 : n; if (!f.rating) delete f.rating;
-    saveSoon(); sfx('click'); input.rumble(0.18, 0, 30);
-    redo(i).then(() => { const e = st.slot(i); if (e) replay(e, 'stampIn'); }); sync();
   }
   function keeper() {
-    const i = st.index, f = frames[i]; if (f.cut || busy) return;
+    const i = st.index, f = frames[i]; if (f.cut || busy || !roll.developed) return;
     tickDirty = true; f.keep = !f.keep; if (!f.keep) delete f.keep;
-    saveSoon(); sfx('click'); input.rumble(0.12, 0, 25); redo(i); sync();
+    saveSoon(); sfx('click'); input.rumble(0.12, 0, 25); st.redraw(i); sync();
   }
   function nextUncut(from) { for (let d = 1; d < frames.length; d++) { const j = from + d; if (j < frames.length && !frames[j].cut) return j; } return from; }
   function cutIt() {
-    const i = st.index, f = frames[i]; if (busy) return;
-    if (f.cut) { tickDirty = true; delete f.cut; saveSoon(); redo(i).then(() => decorate(i, st.slot(i))); sync(); sfx('click'); return; }
+    const i = st.index, f = frames[i]; if (busy || !roll.developed) return;
+    if (f.cut) { tickDirty = true; delete f.cut; saveSoon(); st.redraw(i).then(() => decorate(i, st.slot(i))); sync(); sfx('click'); return; }
     busy = true;
     const e = st.slot(i);
     tickDirty = true; f.cut = true; delete f.keep; saveSoon();
@@ -1286,61 +1171,61 @@ function LarpResults(dir, roll, reveal) {
     e.classList.add(REDUCED ? 'dropped' : 'cutting'); sfx('click'); input.rumble(0.35, 0.1, 160);
     setTimeout(() => {
       e.classList.remove('cutting', 'dropped'); e.querySelector('.snip')?.remove();
-      redo(i).then(() => { busy = false; decorate(i, e); const n = nextUncut(i); if (n !== i) st.to(n); sync(); });
-    }, REDUCED ? 0 : 900);
+      st.redraw(i).then(() => { busy = false; decorate(i, e); const n = nextUncut(i); if (n !== i) st.to(n); sync(); });
+    }, REDUCED ? 0 : 700);
   }
-  function cycleSet(d) { setI = (setI + d + SETS.length) % SETS.length; decorateAll(); sync(); sfx('click'); }
-  function doPrint() {
-    const c = { ...SETS[setI][1] }, ids = pick(c);
-    if (!ids.length) { toast('Nothing is in that set yet. Rate or keep some frames first.'); return; }
-    roll.printSet = { ...c, as: FORMATS[fmtI][0] }; api.saveRoll(dir, roll); exportRoll(FORMATS[fmtI][0], ids);
-  }
-  async function exportFrame(i) {
-    const out = `${dir}${SEP}Developed`, f = frames[i];
-    const prog = openOverlay(RollProgress('print', ''));
+  // the ritual: the strip moves through the tank and each frame comes up as it is done. It only takes as long as the work does.
+  async function develop() {
+    if (running || roll.developed || !frames.length) return;
+    running = true; setStage(1, true); st.to(0);
+    const n = frames.length, pace = REDUCED ? 0 : Math.min(260, 2600 / n);
+    sfx('slosh'); input.rumble(0.55, 0.35, 420);
     try {
-      prog.set(0.15, `Frame ${i + 1}`);
-      const r = await lab.developFull(framePath(dir, f), roll, f, s, {});
-      let c = render.finish(lab.toCanvas(r), f, i, { ...roll, border: 'strip' }, s, roll.date ? f.taken || f.time : null);
-      c = sized(c);
-      prog.set(0.8, `Frame ${i + 1}`);
-      const file = `${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`;
-      await api.writeFile(file, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
-      prog.set(1);
-      closeOverlay();
-      openOverlay(Confirm('Printed', `Frame ${i + 1} is in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
-    } catch (e) { closeOverlay(); toast('Printing stopped: ' + e.message, 6000); }
+      for (let i = 0; i < n; i++) {
+        const f = frames[i], t0 = performance.now();
+        devNote.textContent = `Developing ${i + 1} of ${n}`;
+        const r = await lab.developPreview(framePath(dir, f), roll, f, s);
+        f.autoEV = Math.round(r.ev * 100) / 100;
+        f.taken = r.meta.timestamp && +r.meta.timestamp > 0 ? +r.meta.timestamp : f.time;
+        const c = render.shape(lab.toCanvas(r), 0, 'orig');
+        if (roll.date) render.stamp(c, f.taken);
+        await api.writeFile(`${dir}${SEP}.scans${SEP}${String(i + 1).padStart(4, '0')}.jpg`, await render.jpeg(c, 0.9));
+        devd.add(i); thumbs[i] = null; scans.delete(i);
+        await st.redraw(i, true); st.to(i);
+        const e = st.slot(i); if (e) replay(e, 'frin');
+        sfx('click'); input.rumble(0.12, 0, 30);
+        const left = pace - (performance.now() - t0); if (left > 0) await new Promise((rs) => setTimeout(rs, left));
+      }
+      roll.developed = true; roll.developedAt = Date.now();
+      await api.saveRoll(dir, roll);
+      devNote.textContent = 'Developed.'; sfx('ding'); input.rumble(0.3, 0.6, 160);
+      await new Promise((rs) => setTimeout(rs, REDUCED ? 100 : 700));
+      running = false; tickDirty = true; setStage(2, true); st.to(0);
+    } catch (e) {
+      running = false; setStage(0, true); toast('The lab stopped: ' + e.message, 6000);
+    }
   }
-  // which frames a set of print conditions picks: never a cut frame
-  function pick(c) {
-    return frames.map((f, i) => i).filter((i) => {
-      const f = frames[i];
-      if (f.cut) return false;
-      if (c.mode === 'all') return true;
-      return (c.keep && f.keep) || (c.rate && (f.rating | 0) >= c.min);
-    });
-  }
-  async function exportRoll(what, ids = pick({ mode: 'all' })) {
+  async function exportRoll(fIds, sIds) {
     const out = `${dir}${SEP}Developed`;
     const prog = openOverlay(RollProgress('print', ''));
     try {
       let done = 0;
-      const total = (what !== 'sheets' ? ids.length : 0) + (what !== 'frames' ? 1 : 0);
-      if (what !== 'sheets') {
+      const total = fIds.length + (sIds.length ? 1 : 0);
+      if (fIds.length) {
         const t0 = performance.now();
-        await lab.runLanes(ids.map((i) => [frames[i], i]), async ([f, i], lane) => {
+        await lab.runLanes(fIds.map((i) => [frames[i], i]), async ([f, i], lane) => {
           const r = await lab.developFull(framePath(dir, f), roll, f, s, {}, lane);
           let c = render.finish(lab.toCanvas(r), f, i, { ...roll, border: 'strip' }, s, roll.date ? f.taken || f.time : null);
           c = sized(c);
           await api.writeFile(`${out}${SEP}${roll.name} - ${String(i + 1).padStart(2, '0')}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
           done++;
-          prog.set(done / total, `${done} of ${ids.length} frames${eta(t0, done, ids.length)}`);
+          prog.set(done / total, `${done} of ${fIds.length} frames${eta(t0, done, fIds.length)}`);
         });
       }
-      if (what !== 'frames') {
-        prog.set(done / total, 'Contact sheets');
-        const mk = Object.fromEntries(ids.map((i) => [i, { rating: roll.stampRating === false ? 0 : frames[i].rating | 0, keep: roll.stampKeep === false ? false : !!frames[i].keep }]));
-        const sheets = await render.contactSheets(frames.length, (i) => { prog.set((done + 0.3) / total, 'Contact sheets'); return loadScan(i); }, s, roll, frames, 4200, { only: ids, marks: mk });
+      if (sIds.length) {
+        prog.set(done / total, 'Contact sheet');
+        const mk = Object.fromEntries(sIds.map((i) => [i, { rating: 0, keep: !!frames[i].keep && !frames[i].cut }]));
+        const sheets = await render.contactSheets(frames.length, (i) => { prog.set((done + 0.3) / total, 'Contact sheet'); return loadScan(i); }, s, roll, frames, 4200, { only: sIds, marks: mk });
         for (let k = 0; k < sheets.length; k++) {
           const nm = `${roll.name} - Contact sheet${sheets.length > 1 ? ' ' + (k + 1) : ''}`;
           await api.writeFile(`${out}${SEP}${nm}.jpg`, await render.jpeg(sheets[k].small, 0.92));
@@ -1350,70 +1235,45 @@ function LarpResults(dir, roll, reveal) {
         prog.set(1);
       }
       closeOverlay();
-      openOverlay(Confirm('Printed', `Your prints are in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
-    } catch (e) { closeOverlay(); toast('Printing stopped: ' + e.message, 6000); }
+      openOverlay(Confirm('Exported', `Your prints are in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
+    } catch (e) { closeOverlay(); toast('Export stopped: ' + e.message, 6000); }
   }
-  // "Print the roll": which frames (everything, or only keepers and good ratings), and as what
-  function printDialog() {
-    const c = Object.assign({ mode: frames.some((f) => f.keep || f.rating || f.cut) ? 'picked' : 'all', keep: true, rate: true, min: 3, as: 'both' }, roll.printSet || {});
-    let sum, goBtn, box2, rateVal, chipsMode, chipsAs, tKeep, tRate, tStampR, tStampK;
-    const chip = (label, on, fn) => h(`button.seg${on ? '.on' : ''}`, { nav: true, onclick: fn }, label);
-    function draw() {
-      const ids = pick(c), cn = counts();
-      chipsMode.replaceChildren(chip('Every frame that is left', c.mode === 'all', () => { c.mode = 'all'; draw(); }), chip('Only picked frames', c.mode === 'picked', () => { c.mode = 'picked'; draw(); }));
-      chipsAs.replaceChildren(...[['frames', 'Frames'], ['sheets', 'Contact sheet'], ['both', 'Both']].map(([k, t]) => chip(t, c.as === k, () => { c.as = k; draw(); })));
-      box2.classList.toggle('off', c.mode === 'all');
-      tKeep.classList.toggle('on', c.keep); tRate.classList.toggle('on', c.rate);
-      rateVal.textContent = `${c.min}/5`;
-      tStampR.classList.toggle('on', roll.stampRating !== false); tStampK.classList.toggle('on', roll.stampKeep !== false);
-      const left = frames.length - cn.cut;
-      sum.textContent = `${ids.length} of ${left} frames`;
-      sum.nextSibling.textContent = ids.length ? (c.as === 'frames' ? `${ids.length} prints` : c.as === 'sheets' ? '1 contact sheet' : `${ids.length} prints and a contact sheet`) + (cn.cut ? ` · ${cn.cut} cut ${cn.cut === 1 ? 'frame never prints' : 'frames never print'}` : '') : 'Nothing matches yet. Cull some frames first.';
-      goBtn.disabled = !ids.length;
-    }
-    const toggle = (el, fn) => h('button.tgl', { nav: true, onclick: () => { fn(); draw(); } }, h('span.knob'));
-    return openOverlay({
-      modal: false,
-      mount(el) {
-        const ck = (label, el2, extra) => h('div.prow', {}, h('span', {}, label), extra || '', el2);
-        tKeep = toggle(null, () => { c.keep = !c.keep; }); tRate = toggle(null, () => { c.rate = !c.rate; });
-        tStampR = toggle(null, () => { roll.stampRating = roll.stampRating === false; if (roll.stampRating) delete roll.stampRating; else roll.stampRating = false; });
-        tStampK = toggle(null, () => { roll.stampKeep = roll.stampKeep === false; if (roll.stampKeep) delete roll.stampKeep; else roll.stampKeep = false; });
-        rateVal = h('b.rv', {}, '3/5');
-        const step = (d) => h('button.stp', { nav: true, onclick: () => { c.min = Math.max(1, Math.min(5, c.min + d)); draw(); } }, d < 0 ? '−' : '+');
-        chipsMode = h('div.segs'); chipsAs = h('div.segs');
-        box2 = h('div.pbox', {}, ck('Keepers', tKeep), h('div.prow', {}, h('span', {}, 'Rated at least'), h('span.stepper', {}, step(-1), rateVal, step(1)), tRate));
-        sum = h('b', {}); const sumWrap = h('div.psum', {}, sum, h('span'));
-        goBtn = h('button.btn.go', { nav: true, onclick: () => { roll.printSet = { ...c }; api.saveRoll(dir, roll); const ids = pick(c); closeOverlay(); exportRoll(c.as, ids); } }, 'Print these');
-        el.append(h('div.sheet.printset', {}, h('h2', {}, 'Print the roll'), h('div.plabel', {}, 'Which frames'), chipsMode, box2,
-          h('div.plabel', {}, 'Print as'), chipsAs, h('div.plabel', {}, 'On the strips'),
-          h('div.pbox', {}, ck('Stamp ratings', tStampR), ck('Stamp keeper checks', tStampK)), sumWrap,
-          h('div.prow.btns', {}, goBtn, h('button.btn.ghost', { nav: true, onclick: () => closeOverlay() }, 'Cancel'))));
-        draw();
-      },
-      hints: () => [['dpad', 'Move', null], ['a', 'Choose'], ['b', 'Cancel']],
-      actions(a) { if (a === 'b') { closeOverlay(); return true; } return false; },
-    });
+  function doExport() {
+    const f = frameIds(), c = sheetIds();
+    if (!f.length && !c.length) { toast('Pick what to export first.'); return; }
+    exportRoll(f, c);
   }
+  const openShelf = () => { if (!running && !roll.developed) openOverlay(StockBrowser(roll.stock, setStock)); };
+  const stepper = (d) => h('button.stp', { onclick: () => setPush(roll.push + d) }, d < 0 ? '−' : '+');
   return {
-    larp: true, title: ['Shoot blind', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`],
+    larp: true, title: ['Darkroom', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`],
     mount(root) {
-      flyIn = !!reveal && !REDUCED;
+      canWrap = h('div.canwrap');
       st = createStrip({
-        n: frames.length, leader: 2, tail: true, start: 0, stage: 'develop', cell, blank,
-        canister: () => canImg(s, 'can-img'),
-        onSlot: (i, el) => { decorate(i, el); if (flyIn && i >= 0 && i < frames.length) el.style.setProperty('--d', Math.min(i, 16)); },
+        n: frames.length, leader: 2, tail: true, start: 0, stage: STAGES[stageI][2], cell, blank,
+        canister: () => { paintCan(); return canWrap; },
+        onSlot: (i, el) => decorate(i, el),
         onIndex: () => sync(), onFrame: () => { if (scrub) sync(); },
-        onTap: (i, centred) => { if (centred) setStage(stageName() === 'loupe' ? prevStage : 2); else st.to(i); },
+        onTap: (i, centred) => { if (centred && stageName() === 'cull') keeper(); else st.to(i); },
       });
       rail = h('div.srail', {}, ...STAGES.map(([k, name], i) => h('button', { onclick: () => setStage(i) }, name, h('kbd', {}, i + 1))));
       infoEl = h('div.sinfo');
-      rates = [1, 2, 3, 4, 5].map((n) => h('button.rate', { onclick: () => rate(n) }, `${n}/5`));
+      filmBox = h('div.sfilm', {},
+        h('div.fleft', {}, h('div.fhead', {}, h('div.fbrand'), h('div.fname'), h('div.fnote')), h('div.fcount')),
+        h('div.frs', {},
+          h('div.fr', {}, h('span', {}, 'Film'), h('button.btn', { onclick: openShelf }, 'Change film…')),
+          h('div.fr', {}, h('span', {}, 'Develop at'), h('span.stepper', {}, stepper(-1), h('b.pv'), stepper(1))),
+          h('div.fr', {}, h('span', {}, 'Date stamp'), h('button.btn', { onclick: toggleDate }, h('b.dv'))),
+          h('button.btn.primary.go', { onclick: develop }, 'Develop')));
+      devNote = h('div.sdev', {}, 'Developing…');
       keepBtn = h('button.btn.keepbtn', { onclick: keeper }, h('span.tk', {}, '✓'), 'Keeper');
       cutBtn = h('button.btn.cutbtn', { onclick: cutIt }, 'Cut it');
       note = h('div.cullnote');
-      cullBox = h('div.scull', {}, h('div.rrates', {}, ...rates), h('div.racts', {}, keepBtn, cutBtn), note);
-      printBox = h('div.sprintbar', {}, h('div', {}, h('b'), h('br'), h('span')), h('div.prow.btns', {}, h('button.btn.go', { onclick: doPrint }, 'Print these'), h('button.btn', { onclick: () => printDialog() }, 'More options…')));
+      cullBox = h('div.scull', {}, h('div.racts', {}, keepBtn, cutBtn), note);
+      exportBox = h('div.sexport', {},
+        h('div.ecols', {}, h('div', {}, h('div.elabel', {}, 'Contact sheet'), h('div.segs.esheet')), h('div', {}, h('div.elabel', {}, 'Single frames'), h('div.segs.eframes'))),
+        h('div.esum'),
+        h('button.btn.primary.go', { onclick: doExport }, 'Export'));
       if (frames.length > 1) {
         thumbEl = h('i.rthumb'); fillEl = h('i.rfill'); tickEl = h('div.rticks');
         const at = (e, bar) => { const r = bar.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (frames.length - 1)); };
@@ -1424,49 +1284,48 @@ function LarpResults(dir, roll, reveal) {
         bar.addEventListener('pointerup', () => { down = false; });
         scrub = h('div.rscrub.sscrub', {}, bar);
       }
-      root.append(h(`div.sv${flyIn ? '.fly' : ''}`, {}, st.el, rail, infoEl, cullBox, printBox, scrub));
-      sync(); paintHints();
-      if (flyIn) { sfx('click'); input.rumble(0.2, 0, 60); setTimeout(() => { flyIn = false; root.querySelector('.sv')?.classList.remove('fly'); }, 5200); }
+      root.append(h('div.sv', {}, st.el, rail, infoEl, filmBox, devNote, cullBox, exportBox, scrub));
+      paintFilm(); sync(); paintHints();
       onKey = (e) => {
-        if (stack.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || stageName() !== 'cull') return;
+        if (stack.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
         const k = e.key.toLowerCase();
-        if (k >= '1' && k <= '5') rate(+k);
-        else if (k === '0') { const f = frames[st.index]; if (f.rating && !f.cut) { delete f.rating; tickDirty = true; saveSoon(); redo(st.index); sync(); } }
-        else if (k === 'k') keeper();
-        else if (k === 'x') cutIt();
+        if (stageName() === 'cull') { if (k === 'k') keeper(); else if (k === 'x') cutIt(); }
+        else if (stageName() === 'film') { if (k === 'd') toggleDate(); else if (k === '[') setPush(roll.push - 1); else if (k === ']') setPush(roll.push + 1); }
       };
       addEventListener('keydown', onKey);
     },
-    closed() { removeEventListener('keydown', onKey); if (st) st.destroy(); clearTimeout(saveT); api.saveRoll(dir, roll); },
+    closed() { removeEventListener('keydown', onKey); clearTimeout(reT); if (st) st.destroy(); clearTimeout(saveT); api.saveRoll(dir, roll); },
     hints: () => {
       const id = stageName();
-      return [['dpad', id === 'cull' ? 'Along / rate' : id === 'print' ? 'Along / which frames' : 'Along the strip', null], ['lb', 'Stage'],
-        id === 'cull' ? ['a', 'Keeper'] : id === 'print' ? ['a', 'Print'] : id === 'loupe' ? ['a', 'Pull back'] : ['a', 'Look closer'],
-        ...(id === 'cull' ? [['x', 'Cut']] : id === 'print' ? [['x', 'Format']] : []), ['menu', 'Menu'], ['b', id === 'loupe' ? 'Pull back' : 'Home']];
+      if (id === 'film') return [['leftright', 'Along the strip', null], ['updown', 'Push / pull', null], ['bumpers', 'Film', null], ['x', 'Date stamp'], ['a', 'Develop'], ['menu', 'Menu'], ['b', 'Home']];
+      if (id === 'develop') return [['dpad', 'Developing…', null]];
+      if (id === 'cull') return [['dpad', 'Along the strip', null], ['a', 'Keeper'], ['x', 'Cut'], ['rb', 'Export'], ['menu', 'Menu'], ['b', 'Home']];
+      return [['leftright', 'Along the strip', null], ['updown', 'Single frames', null], ['x', 'Contact sheet'], ['a', 'Export'], ['lb', 'Back to cull'], ['menu', 'Menu'], ['b', 'Home']];
     },
     actions(a, v) {
       const id = stageName();
       if (a === 'left') { st.jog(-1); return true; }
       if (a === 'right') { st.jog(1); return true; }
-      if (a === 'lb') { setStage(stageI - 1); return true; }
-      if (a === 'rb') { setStage(stageI + 1); return true; }
+      if (running) return a === 'menu' ? false : true;
+      if (a === 'lb' || a === 'rb') {
+        if (id === 'film') stepStock(a === 'rb' ? 1 : -1); else setStage(stageI + (a === 'rb' ? 1 : -1));
+        return true;
+      }
       if (a === 'up' || a === 'down') {
         const d = a === 'up' ? 1 : -1;
-        if (id === 'cull') { const f = frames[st.index]; if (!f.cut) { const r = Math.max(0, Math.min(5, (f.rating | 0) + d)); if (r !== (f.rating | 0)) rate(r || f.rating); } }
-        else if (id === 'print') cycleSet(d);
+        if (id === 'film') setPush(roll.push + d);
+        else if (id === 'export') { framesI = (framesI + (a === 'down' ? 1 : -1) + FRAMES.length) % FRAMES.length; decorateAll(); sync(); sfx('click'); }
         return true;
       }
-      if (a === 'a') {
-        if (id === 'cull') keeper(); else if (id === 'print') doPrint(); else if (id === 'loupe') setStage(prevStage); else setStage(2);
+      if (a === 'a') { if (id === 'film') develop(); else if (id === 'cull') keeper(); else if (id === 'export') doExport(); return true; }
+      if (a === 'peek') {
+        if (v === true) { if (id === 'film') toggleDate(); else if (id === 'cull') cutIt(); else if (id === 'export') { sheetI = (sheetI + 1) % SHEETS.length; sync(); sfx('click'); } }
         return true;
       }
-      if (a === 'peek') { if (v === true) { if (id === 'cull') cutIt(); else if (id === 'print') { fmtI = (fmtI + 1) % FORMATS.length; sync(); } } return true; }
-      if (a === 'b') { if (id === 'loupe') { setStage(prevStage); return true; } go(Home()); return true; }
+      if (a === 'b') { go(Home()); return true; }
       if (a === 'menu') {
         openOverlay(Menu(roll.name, [
-          ['Cull the roll', () => setStage(1)],
-          ['Print the roll…', () => printDialog()],
-          ['Print this frame', () => exportFrame(st.index)],
+          ...(!roll.developed ? [['Choose a film…', openShelf], ['Develop the roll', develop]] : [['Cull the roll', () => setStage(2)], ['Export…', () => setStage(3)]]),
           ['Home', () => go(Home())],
           [`Delete ${roll.name}…`, () => deleteRoll(dir, roll, () => go(Home()))],
         ]));
@@ -1475,11 +1334,11 @@ function LarpResults(dir, roll, reveal) {
       return false;
     },
     cmd(id) {
-      if (id === 'export') return printDialog();
+      if (id === 'export') { if (roll.developed) setStage(3); else toast('Develop the roll first.'); return; }
       if (id === 'delete') return deleteRoll(dir, roll, () => go(Home()));
       return false;
     },
-    back: () => { if (stageName() === 'loupe') { setStage(prevStage); return; } go(Home()); },
+    back: () => { if (!running) go(Home()); },
   };
 }
 
@@ -1492,14 +1351,14 @@ function menuCmd(id) {
     updates: () => { fresh(); openOverlay(UpdateSheet()); },
     settings: () => { fresh(); openOverlay(SettingsSheet()); },
     controls: () => { fresh(); openOverlay(ControlsSheet()); },
-    'new-edit': () => go(Importer('grain')),
-    'new-blind': () => go(LarpLoad()),
+    'new-edit': () => go(Importer()),
+    'new-blind': () => go(Importer()),
     home: () => go(Home()),
     'rolls-folder': () => api.open(INFO.rolls),
     delete: () => route('del'),
     roll: () => route('view'),
     export: () => toast('Open a roll first, then develop or print it.'),
-    fridge: () => toast('The film fridge is in Edit with film.'),
+    fridge: () => toast('The film shelf is on the Edit side.'),
   }[id] || (() => {}))();
 }
 function ControlsSheet() {
