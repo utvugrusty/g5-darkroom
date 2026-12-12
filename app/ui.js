@@ -2,8 +2,9 @@
 import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
-import { canImg, lookOf, LOOKS, refreshCans } from './icons.js';
+import { canImg, lookOf, LOOKS } from './icons.js';
 import { cameraSVG, printSVG } from './scenes.js';
+import { createStrip } from './strip.js';
 
 // ---------- little helpers
 function h(tag, attrs = {}, ...kids) {
@@ -56,22 +57,12 @@ function flashHint(a) {
 let current = null;          // { actions(a, v), hints(), leave() }
 const stack = [];            // overlays, last on top
 // each area of the app (Home, the darkroom side, the editor side) can be set to the clean Min look or the Max look
-const AREAS = [['home', 'Home'], ['dark', 'Darkroom'], ['edit', 'Edit']];
-const areaOf = (scr) => (scr && (scr.area || (scr.larp ? 'dark' : 'edit'))) || 'edit';
-const lookOf2 = (area) => (SETTINGS && SETTINGS.look && SETTINGS.look[area]) || 'min';
-function applyLook(scr = current) {
-  const area = areaOf(scr);
-  document.body.dataset.area = area;
-  document.body.dataset.look = lookOf2(area);
-  refreshCans();
-}
 function go(scr) {
   if (current && current.leave) current.leave();
   while (stack.length) closeOverlay();
   current = scr;
   screenEl.replaceChildren();
   document.body.classList.toggle('larp', !!scr.larp);
-  applyLook(scr);
   scr.mount(screenEl);
   replay(screenEl, 'enter');
   setTop(scr.title || []);
@@ -220,7 +211,6 @@ const TANK = `<svg viewBox="0 0 150 190" aria-hidden="true"><rect x="18" y="0" w
 function Home() {
   let rolls = [];
   return {
-    area: 'home',
     title: [],
     mount(root) {
       const table = h('div.scene.lighttable', {}, ...PRINTS.map((bg, i) => h('div.print', { style: { left: SPOTS[i][0], top: SPOTS[i][1], width: `${SPOTS[i][3]}%`, '--rot': `${SPOTS[i][2]}deg`, background: bg, animationDelay: `${i * 60}ms` } })),
@@ -516,50 +506,38 @@ function GrainLab(dir, roll) {
     g.drawImage(src, (W - w) / 2 + pan.x, (H - hh) / 2 + pan.y, w, hh);
   }
 
-  function thumbEl(f, i) {
-    const setMark = (m) => { frames[i].mark = frames[i].mark === m ? null : m; refreshThumb(i); save(); };
-    const turn = (d) => { frames[i].rot = (((frames[i].rot || 0) + d) % 360 + 360) % 360; refreshThumb(i); if (i === idx) { fade = true; changed(); } else save(); };
-    const t = h(`button.thumb${f.mark === 'skip' ? '.skip' : ''}`, { onclick: () => toFrame(i),
-      oncontextmenu: (e) => popAt([
-        [f.mark === 'fav' ? 'Unmark favourite' : '★ Mark as favourite', () => setMark('fav')],
-        [f.mark === 'skip' ? 'Don\u2019t skip' : '✕ Skip when developing', () => setMark('skip')],
-        ['Rotate left', () => turn(-90)], ['Rotate right', () => turn(90)],
-      ], e) }, h('span.no', {}, i + 1), f.mark ? h('span.mk', {}, f.mark === 'fav' ? '★' : '✕') : null);
-    return t;
+  // the roll is the same continuous strip here; the big preview above is the frame under the camera
+  const bmps = new Map();
+  async function getThumb(j) {
+    if (bmps.has(j)) return bmps.get(j);
+    const p = (async () => {
+      const { url, meta } = await lab.thumbnail(framePath(dir, frames[j]));
+      thumbs.set(j, { url, flip: meta.flip });
+      if (!url) return null;
+      const img = new Image(); img.src = url; await img.decode();
+      return { img, flip: meta.flip };
+    })().catch(() => { thumbs.set(j, { url: null }); return null; });
+    bmps.set(j, p);
+    return p;
   }
-  function paintStrip() {
-    strip.replaceChildren(...frames.map(thumbEl));
-    markCur();
-  }
-  function markCur() {
-    [...strip.children].forEach((c, i) => c.classList.toggle('cur', i === idx));
-    const c = strip.children[idx];
-    if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' });
-    loadThumbs();
-  }
-  let thumbBusy = false;
-  async function loadThumbs() {
-    if (thumbBusy) return; thumbBusy = true;
-    const order = [];
-    for (let d = 0; d < 14; d++) { for (const j of [idx + d, idx - d]) if (j >= 0 && j < frames.length && !thumbs.has(j) && !order.includes(j)) order.push(j); }
-    for (const j of order) {
-      if (!document.body.contains(strip)) break;
-      try {
-        const { url, meta } = await lab.thumbnail(framePath(dir, frames[j]));
-        thumbs.set(j, { url, flip: meta.flip });
-        placeThumb(j);
-      } catch { thumbs.set(j, { url: null }); }
+  async function cell(j) {
+    const t = await getThumb(j), f = frames[j];
+    let src = new OffscreenCanvas(520, 347);
+    if (t) {
+      const turn = (({ 3: 180, 5: -90, 6: 90 }[t.flip] || 0) + (f.rot || 0) + 360) % 360;
+      const k = Math.min(1, 520 / Math.max(t.img.naturalWidth, t.img.naturalHeight));
+      const w = Math.round(t.img.naturalWidth * k), hh = Math.round(t.img.naturalHeight * k), sw = turn % 180 ? hh : w, sh = turn % 180 ? w : hh;
+      src = new OffscreenCanvas(sw, sh);
+      const g = src.getContext('2d'); g.translate(sw / 2, sh / 2); g.rotate(turn * Math.PI / 180); g.drawImage(t.img, -w / 2, -hh / 2, w, hh);
     }
-    thumbBusy = false;
+    const c = render.stripFrame(src, j, stock(), { push: roll.push, hole: true, marks: { [j]: { rating: 0, keep: f.mark === 'fav', cut: f.mark === 'skip' } } });
+    const cv = h('canvas', { width: c.width, height: c.height }); cv.getContext('2d').drawImage(c, 0, 0); return cv;
   }
-  function placeThumb(j) {
-    const t = thumbs.get(j), el = strip.children[j];
-    if (!t || !el || !t.url || el.querySelector('img')) return;
-    const turn = ({ 3: 180, 5: -90, 6: 90 }[t.flip] || 0) + (frames[j].rot || 0);
-    const img = h('img', { src: t.url, style: { transform: `translate(-50%,-50%) rotate(${turn}deg)` + (turn % 180 ? ' scale(0.66)' : '') } });
-    el.prepend(img);
-  }
-  function refreshThumb(j) { const el = strip.children[j]; if (!el) return; const n = thumbEl(frames[j], j); el.replaceWith(n); placeThumb(j); markCur(); }
+  const blankCell = (kind) => { const c = render.stripFrame(new OffscreenCanvas(520, 347), 0, stock(), { hole: true, blank: true, tail: kind === 'tail' }); const cv = h('canvas', { width: c.width, height: c.height }); cv.getContext('2d').drawImage(c, 0, 0); return cv; };
+  let reT;
+  const refreshThumb = () => { clearTimeout(reT); reT = setTimeout(() => { if (st) st.each((i) => st.redraw(i)); }, 120); };
+  let st = null;
+  function markCur() { if (st && st.index !== idx) st.to(idx); }
 
   async function paintShelf() {
     shelf.replaceChildren(...STOCKS.map((s, i) => {
@@ -599,11 +577,11 @@ function GrainLab(dir, roll) {
     );
     if (cardKey !== s.key) { if (cardKey) replay(card, 'swap'); cardKey = s.key; }
   }
-  function changed(i) { save(); paintPanel(); if (i === 0 || i === undefined) {} draw(); }
-  function toFrame(i) {
+  function changed(i) { save(); paintPanel(); if (i === 1) refreshThumb(); draw(); }
+  function toFrame(i, fromStrip) {
     if (!frames.length) return;
     idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null; fade = true;
-    markCur(); paintPanel(); draw();
+    if (!fromStrip) markCur(); paintPanel(); draw();
   }
   // the fridge shows the frame you're on, in whichever film you're looking at
   function openFridge() {
@@ -621,7 +599,7 @@ function GrainLab(dir, roll) {
     stockIdx = (i + STOCKS.length) % STOCKS.length;
     roll.stock = stock().key; SETTINGS.lastStock = roll.stock; saveSettings();
     input.rumble(0.18, 0, 25);
-    markStock(); save(); paintPanel(); fade = true; draw();
+    markStock(); save(); paintPanel(); fade = true; draw(); refreshThumb();
   }
 
   const wheelSlots = () => [
@@ -675,14 +653,17 @@ function GrainLab(dir, roll) {
       view.addEventListener('pointerdown', (e) => { if (zoom > 1) { drag = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); } });
       view.addEventListener('pointermove', (e) => { if (drag) { pan.x += (e.clientX - drag.x) * devicePixelRatio; pan.y += (e.clientY - drag.y) * devicePixelRatio; drag = { x: e.clientX, y: e.clientY }; if (shown) paint(peek && original ? original.canvas : shown); } });
       view.addEventListener('pointerup', () => { drag = null; });
-      strip = h('div.filmstrip'); shelf = h('div.shelf'); panel = h('div.panel');
+      st = createStrip({ n: frames.length, leader: 2, tail: true, start: 0, stage: 'band', cell: (i) => cell(i), blank: (k) => blankCell(k),
+        onIndex: (i) => { if (i !== idx) toFrame(i, true); }, onTap: (i) => { st.to(i); } });
+      strip = h('div.filmstrip.sband', {}, st.el); shelf = h('div.shelf'); panel = h('div.panel');
       root.append(h('div.lab', {}, h('div.left', {}, view, strip, shelf), panel));
-      paintStrip(); paintShelf(); paintPanel();
+      paintShelf(); paintPanel();
       new ResizeObserver(() => { if (shown) paint(shown); }).observe(view);
       if (!frames.length) badge.textContent = 'This roll has no frames.';
       draw();
     },
     leave() {
+      if (st) st.destroy();
       clearTimeout(saveT); api.saveRoll(dir, roll);
       if (shown) {                                              // a small print of where you left off, for the light table at home
         const k = Math.min(1, 640 / Math.max(shown.width, shown.height));
@@ -950,7 +931,6 @@ function SettingsSheet() {
       h('div.list', {},
         h('button.item', { nav: true, onclick: () => { SETTINGS.size = SETTINGS.size === 'web' ? 'full' : 'web'; saveSettings(); paint(); } }, 'Developed size', h('span.r', {}, SETTINGS.size === 'web' ? '2048 px, for posting' : 'Full size')),
         h('button.item', { nav: true, onclick: () => { SETTINGS.quality = (SETTINGS.quality || 92) === 92 ? 97 : 92; saveSettings(); paint(); } }, 'JPEG quality', h('span.r', {}, `${SETTINGS.quality || 92}%`)),
-        ...AREAS.map(([k, name]) => h('button.item', { nav: true, onclick: () => { SETTINGS.look = { ...(SETTINGS.look || {}), [k]: lookOf2(k) === 'max' ? 'min' : 'max' }; saveSettings(); applyLook(); paint(); } }, `${name} look`, h('span.r', {}, lookOf2(k) === 'max' ? 'Max' : 'Min'))),
         h('button.item', { nav: true, onclick: () => { SETTINGS.sounds = !SETTINGS.sounds; saveSettings(); if (SETTINGS.sounds) sfx('click'); paint(); } }, 'Darkroom sounds', h('span.r', {}, SETTINGS.sounds ? 'On' : 'Off')),
         h('button.item', { nav: true, onclick: () => { SETTINGS.scan = { neutral: 'warm', warm: 'cool', cool: 'neutral' }[SETTINGS.scan || 'neutral']; saveSettings(); paint(); } }, 'Shoot blind scan style', h('span.r', {}, { neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[SETTINGS.scan || 'neutral'])),
         h('button.item', { nav: true, onclick: () => api.open(INFO.rolls) }, 'Open the Rolls folder', h('span.r', {}, '↗')),
@@ -1025,7 +1005,6 @@ function CreditsSheet() {
         h('p', {}, 'The film stocks, their colour tables and the darkroom’s maths (exposure, halation, grain) come from ', link('M-Film', 'https://github.com/HNGSeries/mfilm-canon-film-simulation'), ', film simulation for Canon cameras on Magic Lantern, GPL v2.'),
         h('p', {}, 'Colour for many stocks comes from ', link('spektrafilm', 'https://github.com/andreavolpato/spektrafilm'), ' by Andrea Volpato, and from Pat David’s ', link('film emulation LUTs', 'https://github.com/patdavid/Film-Luts'), ', both under CC BY-SA 4.0.'),
         h('p', {}, 'RAW files are read with ', link('LibRaw', 'https://www.libraw.org'), ' (LGPL 2.1 / CDDL), through ', link('libraw-wasm', 'https://github.com/ybouane/LibRaw-Wasm'), '.'),
-        h('p', {}, 'The Max look uses the fonts Fraunces, Special Elite, Space Grotesk and JetBrains Mono, all under the SIL Open Font License (licences are in the app’s fonts folder).'),
         h('p', {}, 'Film names are the trademarks of their makers and are used only to say which film a look is modelled on. Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.'),
         h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Close')));
     },
@@ -1222,229 +1201,99 @@ function LarpResults(dir, roll, reveal) {
     const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, c.width, c.height); bm.close();
     return (thumbs[i] = c);
   }
-  async function paint() {
-    box.replaceChildren();
-    const cn = counts(), first = frames.findIndex((f) => !f.cut && !f.rating && !f.keep);
-    box.append(h('div.rollbar', {}, h('button.btn.primary', { nav: true, onclick: () => big(first < 0 ? 0 : first) }, 'Cull the roll'), h('button.btn', { nav: true, onclick: () => printDialog() }, 'Print the roll\u2026'),
-      h('span.rollcount', {}, cn.kept || cn.cut || cn.rated ? `${frames.length - cn.cut} on the strip · ${cn.kept} kept · ${cn.cut} cut` : `${frames.length} frames, none culled yet`)));
-    if (rowIO) rowIO.disconnect();
-    rowIO = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { rowIO.unobserve(e.target); e.target._fill(); } }), { rootMargin: '900px' });
-    const mk = marks();
-    for (let r = 0; r * 6 < frames.length; r++) {
-      const idxs = []; for (let i = r * 6; i < Math.min(frames.length, r * 6 + 6); i++) idxs.push(i);
-      const u0 = 200 / 24, cw = Math.round(36 * u0), gp = Math.round(2 * u0), stripW = idxs.length * (cw + gp) + gp, stripH = Math.round(35 * u0);
-      const early = r < 8;
-      const wrap = h(`div.frames.s.${reveal && !REDUCED && early ? 'hang' : 'rise'}`, { style: { width: `${Math.min(100, idxs.length / 6 * 100)}%`, aspectRatio: `${stripW} / ${stripH}`, animationDelay: reveal ? `${r * 420}ms` : '0ms', '--tilt': `${((r * 37) % 5 - 2) * 0.35}deg` } });
-      if (reveal && !REDUCED && early) setTimeout(() => { if (reveal) { sfx('click'); input.rumble(0.15, 0, 30); } }, r * 420);
-      wrap._fill = async () => {
-        const row = [];
-        for (const i of idxs) row.push({ canvas: await loadThumb(i).catch(() => new OffscreenCanvas(3, 2)), index: i });
-        const st = render.strip(row, s, 200, { push: roll.push, marks: mk });
-        const cv = h('canvas', { width: st.width, height: st.height });
-        cv.getContext('2d').drawImage(st, 0, 0);
-        wrap.prepend(cv);
-      };
-      const cellW = 1 / (idxs.length + (idxs.length + 1) * (2 / 36));
-      idxs.forEach((fi, k) => wrap.append(h('button.hit', { nav: true, 'aria-label': `Frame ${fi + 1}`, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: (e) => big(fi, e && e.currentTarget && e.currentTarget.getBoundingClientRect()), oncontextmenu: (e) => popAt([['Cull from here', () => big(fi)], ['Print this frame', () => exportFrame(fi)], ['Print the roll\u2026', () => printDialog()]], e) })));
-      box.append(wrap);
-      rowIO.observe(wrap);
-    }
-    focusFirst(box);
+  // ---- the roll is one strip; the camera moves along it and toward it. Develop, Cull, Loupe and Print are where the camera sits.
+  const STAGES = [['develop', 'Develop', 'develop'], ['cull', 'Cull', 'cull'], ['loupe', 'Loupe', 'edit'], ['print', 'Print', 'print']];
+  const SETS = [['All frames left', { mode: 'all' }], ['Keepers', { mode: 'picked', keep: true, rate: false, min: 3 }], ['Rated 3/5 or better', { mode: 'picked', keep: false, rate: true, min: 3 }], ['Keepers and 3/5 or better', { mode: 'picked', keep: true, rate: true, min: 3 }]];
+  const FORMATS = [['frames', 'Frames'], ['sheets', 'Contact sheet'], ['both', 'Frames and a contact sheet']];
+  let st, stageI = 0, prevStage = 0, setI = 0, fmtI = 2, rail, cullBox, rates, keepBtn, cutBtn, note, printBox, infoEl, scrub, thumbEl, fillEl, tickEl, tickDirty = true, busy = false, onKey, flyIn = false;
+  const stageName = () => STAGES[stageI][0];
+  const mkOf = (i) => ({ [i]: { rating: frames[i].rating | 0, keep: !!frames[i].keep, cut: !!frames[i].cut } });
+  const domCanvas = (c) => { const cv = h('canvas', { width: c.width, height: c.height }); cv.getContext('2d').drawImage(c, 0, 0); return cv; };
+  async function cell(i, hi) {
+    let src;
+    if (hi) {
+      const c = await loadScan(i), k = 840 / Math.max(c.width, c.height);
+      src = c;
+      if (k < 1) { src = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)); src.getContext('2d').drawImage(c, 0, 0, src.width, src.height); }
+    } else src = await loadThumb(i).catch(() => new OffscreenCanvas(520, 347));
+    return domCanvas(render.stripFrame(src, i, s, { push: roll.push, hole: true, marks: mkOf(i) }));
   }
-  // the reel: zoom into the strip and slide from frame to frame, like winding film through a viewer.
-  // It is also where the roll gets culled: a rating stamped on the strip's border, a check mark for keepers, and scissors for the rest.
-  function big(start, from) {
-    let idx = start, root, track, counter, dots, scrub, thumbEl, fillEl, tickEl, tickDirty = true, slotW = 1, H = 1, drag = null, wheelAt = 0, ro, rates, keepBtn, cutBtn, note, onKey, busy = false;
-    const slots = [], done = new Set(), RATIO = 40 / 35;      // a strip frame is 40 wide for every 35 tall
-    const fp = new Map();
-    function fill(i) {
-      if (i < 0 || i >= frames.length) return Promise.resolve();
-      if (done.has(i)) return fp.get(i) || Promise.resolve();
-      const p = fill0(i); fp.set(i, p); return p;
+  const blank = (kind) => domCanvas(render.stripFrame(new OffscreenCanvas(520, 347), 0, s, { hole: true, blank: true, tail: kind === 'tail' }));
+  const inSet = (i) => !frames[i].cut && pick(SETS[setI][1]).includes(i);
+  function sets() {   // which frames the Print stage would print
+    const c = { ...SETS[setI][1] }; return pick(c);
+  }
+  function decorate(i, el) {
+    if (i < 0 || i >= frames.length) return;
+    el.classList.toggle('isCut', !!frames[i].cut);
+    const on = stageName() === 'print';
+    const inn = on && !frames[i].cut && sets().includes(i);
+    el.classList.toggle('out', on && !inn); el.classList.toggle('pin', inn);
+    if (on && inn && !el.querySelector('.pr')) {
+      const pr = h('div.pr', {}, h('i', {}, String(i + 1).padStart(2, '0')));
+      el.append(pr);
+      loadThumb(i).then((t) => { const c = h('canvas', { width: t.width, height: t.height }); c.getContext('2d').drawImage(t, 0, 0); pr.prepend(c); }).catch(() => {});
     }
-    async function fill0(i) {
-      done.add(i);
-      try {
-        const c = await loadScan(i);
-        const k = 840 / Math.max(c.width, c.height);
-        let src = c;
-        if (k < 1) { src = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)); src.getContext('2d').drawImage(c, 0, 0, src.width, src.height); }
-        const f = frames[i];
-        const st = render.stripFrame(src, i, s, { push: roll.push, marks: { [i]: { rating: f.rating | 0, keep: !!f.keep, cut: !!f.cut } } });
-        const cv = h('canvas', { width: st.width, height: st.height });
-        cv.getContext('2d').drawImage(st, 0, 0);
-        slots[i].replaceChildren(cv);
-      } catch { done.delete(i); }
-    }
-    const redo = (i) => { done.delete(i); return fill(i); };
-    const near = () => { for (let d = 0; d <= 4; d++) { fill(idx + d); fill(idx - d); } };
-    function sync() {
-      const f = frames[idx];
-      rates.forEach((e, n) => e.classList.toggle('on', f.rating === n + 1));
-      keepBtn.classList.toggle('on', !!f.keep);
-      keepBtn.disabled = !!f.cut; rates.forEach((e) => { e.disabled = !!f.cut; });
-      cutBtn.textContent = f.cut ? 'Tape it back' : 'Cut it';
-      cutBtn.classList.toggle('taped', !!f.cut);
-      const c = counts();
+    if (!on || !inn) el.querySelector('.pr')?.remove();
+  }
+  const decorateAll = () => st.each(decorate);
+  function sync() {
+    const f = frames[st.index], c = counts();
+    if (rates) {
+      rates.forEach((e, n) => { e.classList.toggle('on', f.rating === n + 1); e.disabled = !!f.cut; });
+      keepBtn.classList.toggle('on', !!f.keep); keepBtn.disabled = !!f.cut;
+      cutBtn.textContent = f.cut ? 'Tape it back' : 'Cut it'; cutBtn.classList.toggle('taped', !!f.cut);
       note.textContent = `${frames.length - c.cut} on the strip · ${c.kept} kept · ${c.cut} cut`;
     }
-    function place(anim, extra = 0) {
-      track.style.transition = anim && !REDUCED ? 'transform .42s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
-      track.style.transform = `translateX(${root.clientWidth / 2 - (idx + 0.5) * slotW + extra}px)`;
-      slots.forEach((e, i) => { e.classList.toggle('on', i === idx); e.classList.toggle('isCut', !!frames[i].cut); });
-      dots.forEach((e, i) => { e.classList.toggle('on', i === idx); e.classList.toggle('cutdot', !!frames[i].cut); e.classList.toggle('keepdot', !!frames[i].keep && !frames[i].cut); });
-      if (scrub) {
-        const at = frames.length > 1 ? idx / (frames.length - 1) : 0;
-        thumbEl.style.left = `${at * 100}%`; fillEl.style.width = `${at * 100}%`;
-        if (tickDirty) { tickDirty = false; tickEl.replaceChildren(...frames.map((f, i) => (f.cut || f.keep ? h(`i.${f.cut ? 'c' : 'k'}`, { style: { left: `${frames.length > 1 ? i / (frames.length - 1) * 100 : 0}%` } }) : null)).filter(Boolean)); }
-      }
-      counter.textContent = `Frame ${idx + 1} of ${frames.length}`;
-      sync();
+    infoEl.textContent = `Frame ${st.index + 1} of ${frames.length}`;
+    if (printBox) { const ids = sets(); printBox.querySelector('b').textContent = `${SETS[setI][0]}: ${ids.length} of ${frames.length - c.cut} frames`; printBox.querySelector('span').textContent = `Printing as: ${FORMATS[fmtI][1]}`; }
+    if (scrub) {
+      const at = frames.length > 1 ? st.pos / (frames.length - 1) : 0;
+      thumbEl.style.left = fillEl.style.width = `${Math.max(0, Math.min(1, at)) * 100}%`;
+      if (tickDirty) { tickDirty = false; tickEl.replaceChildren(...frames.map((fr, i) => (fr.cut || fr.keep ? h(`i.${fr.cut ? 'c' : 'k'}`, { style: { left: `${frames.length > 1 ? i / (frames.length - 1) * 100 : 0}%` } }) : null)).filter(Boolean)); }
     }
-    function go(to) {
-      const n = Math.max(0, Math.min(frames.length - 1, to));
-      if (n === idx) { place(true); return false; }
-      idx = n; near(); place(true); sfx('click'); input.rumble(0.12, 0, 25);
-      return true;
-    }
-    function layout() {
-      H = Math.max(180, Math.min(root.clientHeight * 0.56, 560)); slotW = H * RATIO;
-      track.style.height = `${H}px`; track.style.marginTop = `${-H * 0.62}px`;
-      slots.forEach((e) => { e.style.width = `${slotW}px`; e.style.height = `${H}px`; });
-      place(false);
-    }
-    function rate(n) {
-      const f = frames[idx]; if (f.cut || busy) return;
-      tickDirty = true; f.rating = f.rating === n ? 0 : n;
-      if (!f.rating) delete f.rating;
-      saveSoon(); sfx('click'); input.rumble(0.18, 0, 30); redo(idx).then(() => { const e = slots[idx]; if (e) replay(e, 'stampIn'); }); sync();
-    }
-    function keeper() {
-      const f = frames[idx]; if (f.cut || busy) return;
-      tickDirty = true; f.keep = !f.keep; if (!f.keep) delete f.keep;
-      saveSoon(); sfx('click'); input.rumble(0.12, 0, 25); redo(idx); sync(); place(false);
-    }
-    function nextUncut(from) { for (let d = 1; d < frames.length; d++) { const j = from + d; if (j < frames.length && !frames[j].cut) return j; } return from; }
-    function cutIt() {
-      const f = frames[idx]; if (busy) return;
-      if (f.cut) { tickDirty = true; delete f.cut; saveSoon(); redo(idx); sync(); place(false); sfx('click'); return; }
-      busy = true;
-      const e = slots[idx];
-      tickDirty = true; f.cut = true; delete f.keep; saveSoon();
-      e.append(h('div.snip', {}, h('i.scis'), h('i.cutline.l'), h('i.cutline.r')));
-      e.classList.add(REDUCED ? 'dropped' : 'cutting'); sfx('click'); input.rumble(0.35, 0.1, 160);
-      setTimeout(() => {
-        e.classList.remove('cutting', 'dropped'); e.querySelector('.snip')?.remove();
-        redo(idx).then(() => { busy = false; const n = nextUncut(idx); if (n !== idx) go(n); else place(true); });
-        place(false);
-      }, REDUCED ? 0 : 900);
-    }
-    const self = {
-      modal: true,
-      mount(el) {
-        el.className = 'reelview'; root = el;
-        track = h('div.rtrack', {}, ...frames.map((f, i) => { const e = h('div.rslot'); slots[i] = e; return e; }));
-        counter = h('div.rcount');
-        dots = frames.length > 40 ? [] : frames.map((f, i) => h('i', { onclick: () => go(i) }));
-        if (frames.length > 40) {                 // a long roll gets a scrubber instead of a tick for every frame
-          thumbEl = h('i.rthumb'); fillEl = h('i.rfill'); tickEl = h('div.rticks');
-          const at = (e, bar) => { const r = bar.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (frames.length - 1)); };
-          const bar = h('div.rbar', {}, fillEl, tickEl, thumbEl);
-          let down = false;
-          bar.addEventListener('pointerdown', (e) => { down = true; bar.setPointerCapture(e.pointerId); go(at(e, bar)); });
-          bar.addEventListener('pointermove', (e) => { if (down) go(at(e, bar)); });
-          bar.addEventListener('pointerup', () => { down = false; });
-          scrub = h('div.rscrub', {}, bar);
-        }
-        rates = [1, 2, 3, 4, 5].map((n) => h('button.rate', { onclick: () => rate(n) }, `${n}/5`));
-        keepBtn = h('button.btn.keepbtn', { onclick: keeper }, h('span.tk', {}, '✓'), 'Keeper');
-        cutBtn = h('button.btn.cutbtn', { onclick: cutIt }, 'Cut it');
-        note = h('div.cullnote');
-        el.append(h('div.rstage', {}, track, counter,
-          h('div.rcull', {}, h('div.rrates', {}, ...rates), h('div.racts', {}, keepBtn, cutBtn), note),
-          scrub || h('div.rdots', {}, ...dots),
-          h('button.btn.rback', { onclick: () => closeOverlay() }, 'Back to the roll'),
-          h('div.rtop', {}, h('button.btn', { onclick: () => printDialog() }, 'Print the roll…'), h('button.btn', { onclick: () => exportFrame(idx) }, 'Print this frame'))));
-        near();
-        if (from && !REDUCED) {                 // the strip you tapped moves toward the camera, rather than a new one appearing
-          const stage = el.querySelector('.rstage');
-          stage.style.animation = 'none'; stage.style.opacity = '0'; stage.style.transformOrigin = '0 0';
-          const rb = h('i.rbg'); rb.style.background = getComputedStyle(el).backgroundImage; rb.style.opacity = '0'; el.prepend(rb); el.classList.add('fly', 'flying');
-          layout();
-          const sx = el.clientWidth / 2, sy = el.clientHeight / 2 + H * 0.5 - H * 0.62;
-          const k = from.width / slotW;
-          const tx = from.left + from.width / 2 - k * sx, ty = from.top + from.height / 2 - k * sy;
-          stage.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
-          Promise.all([0, 1, -1, 2, -2].map((d) => fill(idx + d))).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-            stage.style.opacity = '1'; rb.style.opacity = '1';
-            stage.style.transition = 'transform .62s cubic-bezier(.2,.8,.2,1)';
-            stage.style.transform = 'none';
-            el.classList.remove('flying');
-            setTimeout(() => { stage.style.transition = ''; stage.style.transformOrigin = ''; }, 700);
-          })));
-        }
-        onKey = (e) => {
-          if (stack[stack.length - 1] !== self || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
-          const k = e.key.toLowerCase();
-          if (k >= '1' && k <= '5') rate(+k);
-          else if (k === '0') { const f = frames[idx]; if (f.rating && !f.cut) { delete f.rating; saveSoon(); redo(idx); sync(); } }
-          else if (k === 'k') keeper();
-          else if (k === 'x') cutIt();
-        };
-        addEventListener('keydown', onKey);
-        el.addEventListener('pointerdown', (e) => {
-          if (e.target.closest('button, .rdots, .rscrub, .rcull')) return;
-          drag = { x: e.clientX, dx: 0, v: 0, last: e.clientX, lt: performance.now(), moved: false };
-          el.setPointerCapture(e.pointerId);
-        });
-        el.addEventListener('pointermove', (e) => {
-          if (!drag) return;
-          drag.dx = e.clientX - drag.x;
-          if (Math.abs(drag.dx) > 6) drag.moved = true;
-          const now = performance.now(); drag.v = (e.clientX - drag.last) / Math.max(1, now - drag.lt); drag.last = e.clientX; drag.lt = now;
-          if (drag.moved) { el.classList.add('dragging'); place(false, drag.dx); }
-        });
-        const end = (e) => {
-          if (!drag) return;
-          const d = drag; drag = null; el.classList.remove('dragging');
-          if (!d.moved) {   // a tap on a frame beside this one slides to it
-            const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.rslot');
-            const i = hit ? slots.indexOf(hit) : -1;
-            if (i >= 0 && i !== idx) go(i); else place(true);
-            return;
-          }
-          let step = -Math.round((d.dx + d.v * 220) / slotW);
-          step = Math.max(-3, Math.min(3, step));
-          if (!step && Math.abs(d.dx) > slotW * 0.2) step = d.dx < 0 ? 1 : -1;
-          go(idx + step);
-        };
-        el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-        el.addEventListener('wheel', (e) => {
-          e.preventDefault();
-          const now = performance.now(); if (now - wheelAt < 220) return;
-          const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-          if (Math.abs(d) < 8) return;
-          wheelAt = now; go(idx + (d > 0 ? 1 : -1));
-        }, { passive: false });
-        ro = new ResizeObserver(layout); ro.observe(el);
-      },
-      closed() { if (ro) ro.disconnect(); removeEventListener('keydown', onKey); clearTimeout(saveT); api.saveRoll(dir, roll); paint(); },
-      hints: () => [['dpad', 'Frame / rating', null], ['a', 'Keeper'], ['x', 'Cut'], ['menu', 'Print'], ['b', 'Back']],
-      actions(a, v) {
-        if (a === 'left') { go(idx - 1); return true; }
-        if (a === 'right') { go(idx + 1); return true; }
-        if (a === 'up') { const f = frames[idx]; if (!f.cut && (f.rating | 0) < 5) rate((f.rating | 0) + 1); return true; }
-        if (a === 'down') { const f = frames[idx]; if (!f.cut && (f.rating | 0) > 0) { if (f.rating === 1) { rate(1); } else rate(f.rating - 1); } return true; }
-        if (a === 'lb') { go(idx - 6); return true; }
-        if (a === 'rb') { go(idx + 6); return true; }
-        if (a === 'a') { keeper(); return true; }
-        if (a === 'peek') { if (v === true) cutIt(); return true; }
-        if (a === 'menu') { printDialog(); return true; }
-        if (a === 'b') { closeOverlay(); return true; }
-        return true;
-      },
-    };
-    return openOverlay(self);
+    rail.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === stageI));
+    if (rail.parentNode) rail.parentNode.dataset.stage = stageName();
+    cullBox.classList.toggle('on', stageName() === 'cull'); if (printBox) printBox.classList.toggle('on', stageName() === 'print');
+  }
+  function setStage(i) {
+    i = (i + STAGES.length) % STAGES.length; if (i === stageI) return;
+    prevStage = stageI; stageI = i; st.setStage(STAGES[i][2]);
+    decorateAll(); sync(); paintHints();
+    sfx('click'); input.rumble(0.1, 0, 20);
+    if (STAGES[i][0] === 'print') toast(`${SETS[setI][0]}: ${sets().length} frames`, 1800);
+  }
+  const redo = (i) => st.redraw(i);
+  function rate(n) {
+    const i = st.index, f = frames[i]; if (f.cut || busy) return;
+    tickDirty = true; f.rating = f.rating === n ? 0 : n; if (!f.rating) delete f.rating;
+    saveSoon(); sfx('click'); input.rumble(0.18, 0, 30);
+    redo(i).then(() => { const e = st.slot(i); if (e) replay(e, 'stampIn'); }); sync();
+  }
+  function keeper() {
+    const i = st.index, f = frames[i]; if (f.cut || busy) return;
+    tickDirty = true; f.keep = !f.keep; if (!f.keep) delete f.keep;
+    saveSoon(); sfx('click'); input.rumble(0.12, 0, 25); redo(i); sync();
+  }
+  function nextUncut(from) { for (let d = 1; d < frames.length; d++) { const j = from + d; if (j < frames.length && !frames[j].cut) return j; } return from; }
+  function cutIt() {
+    const i = st.index, f = frames[i]; if (busy) return;
+    if (f.cut) { tickDirty = true; delete f.cut; saveSoon(); redo(i).then(() => decorate(i, st.slot(i))); sync(); sfx('click'); return; }
+    busy = true;
+    const e = st.slot(i);
+    tickDirty = true; f.cut = true; delete f.keep; saveSoon();
+    e.append(h('div.snip', {}, h('i.scis'), h('i.cutline.l'), h('i.cutline.r')));
+    e.classList.add(REDUCED ? 'dropped' : 'cutting'); sfx('click'); input.rumble(0.35, 0.1, 160);
+    setTimeout(() => {
+      e.classList.remove('cutting', 'dropped'); e.querySelector('.snip')?.remove();
+      redo(i).then(() => { busy = false; decorate(i, e); const n = nextUncut(i); if (n !== i) st.to(n); sync(); });
+    }, REDUCED ? 0 : 900);
+  }
+  function cycleSet(d) { setI = (setI + d + SETS.length) % SETS.length; decorateAll(); sync(); sfx('click'); }
+  function doPrint() {
+    const c = { ...SETS[setI][1] }, ids = pick(c);
+    if (!ids.length) { toast('Nothing is in that set yet. Rate or keep some frames first.'); return; }
+    roll.printSet = { ...c, as: FORMATS[fmtI][0] }; api.saveRoll(dir, roll); exportRoll(FORMATS[fmtI][0], ids);
   }
   async function exportFrame(i) {
     const out = `${dir}${SEP}Developed`, f = frames[i];
@@ -1548,18 +1397,80 @@ function LarpResults(dir, roll, reveal) {
   }
   return {
     larp: true, title: ['Shoot blind', roll.name, `${s.short}${roll.push ? ' ' + fmtPush(roll.push) : ''}`],
-    mount(root) { box = h('div'); root.append(h('div.results', {}, box)); paint(); if (reveal) box.addEventListener('pointerdown', () => { if (reveal) { reveal = false; box.querySelectorAll('.hang').forEach((e) => { e.style.animationDelay = '0ms'; }); } }, { once: true }); },
-    hints: () => [['dpad', 'Move', null], ['a', 'Look closer / cull'], ['menu', 'Cull or print'], ['b', 'Home']],
-    actions(a) {
-      if (reveal) { reveal = false; box.querySelectorAll('.hang').forEach((e) => { e.style.animationDelay = '0ms'; }); if (a === 'a') return; }
+    mount(root) {
+      flyIn = !!reveal && !REDUCED;
+      st = createStrip({
+        n: frames.length, leader: 2, tail: true, start: 0, stage: 'develop', cell, blank,
+        canister: () => canImg(s, 'can-img'),
+        onSlot: (i, el) => { decorate(i, el); if (flyIn && i >= 0 && i < frames.length) el.style.setProperty('--d', Math.min(i, 16)); },
+        onIndex: () => sync(), onFrame: () => { if (scrub) sync(); },
+        onTap: (i, centred) => { if (centred) setStage(stageName() === 'loupe' ? prevStage : 2); else st.to(i); },
+      });
+      rail = h('div.srail', {}, ...STAGES.map(([k, name], i) => h('button', { onclick: () => setStage(i) }, name, h('kbd', {}, i + 1))));
+      infoEl = h('div.sinfo');
+      rates = [1, 2, 3, 4, 5].map((n) => h('button.rate', { onclick: () => rate(n) }, `${n}/5`));
+      keepBtn = h('button.btn.keepbtn', { onclick: keeper }, h('span.tk', {}, '✓'), 'Keeper');
+      cutBtn = h('button.btn.cutbtn', { onclick: cutIt }, 'Cut it');
+      note = h('div.cullnote');
+      cullBox = h('div.scull', {}, h('div.rrates', {}, ...rates), h('div.racts', {}, keepBtn, cutBtn), note);
+      printBox = h('div.sprintbar', {}, h('div', {}, h('b'), h('br'), h('span')), h('div.prow.btns', {}, h('button.btn.go', { onclick: doPrint }, 'Print these'), h('button.btn', { onclick: () => printDialog() }, 'More options…')));
+      if (frames.length > 1) {
+        thumbEl = h('i.rthumb'); fillEl = h('i.rfill'); tickEl = h('div.rticks');
+        const at = (e, bar) => { const r = bar.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (frames.length - 1)); };
+        const bar = h('div.rbar', {}, fillEl, tickEl, thumbEl);
+        let down = false;
+        bar.addEventListener('pointerdown', (e) => { down = true; bar.setPointerCapture(e.pointerId); st.to(at(e, bar)); });
+        bar.addEventListener('pointermove', (e) => { if (down) st.to(at(e, bar)); });
+        bar.addEventListener('pointerup', () => { down = false; });
+        scrub = h('div.rscrub.sscrub', {}, bar);
+      }
+      root.append(h(`div.sv${flyIn ? '.fly' : ''}`, {}, st.el, rail, infoEl, cullBox, printBox, scrub));
+      sync(); paintHints();
+      if (flyIn) { sfx('click'); input.rumble(0.2, 0, 60); setTimeout(() => { flyIn = false; root.querySelector('.sv')?.classList.remove('fly'); }, 5200); }
+      onKey = (e) => {
+        if (stack.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || stageName() !== 'cull') return;
+        const k = e.key.toLowerCase();
+        if (k >= '1' && k <= '5') rate(+k);
+        else if (k === '0') { const f = frames[st.index]; if (f.rating && !f.cut) { delete f.rating; tickDirty = true; saveSoon(); redo(st.index); sync(); } }
+        else if (k === 'k') keeper();
+        else if (k === 'x') cutIt();
+      };
+      addEventListener('keydown', onKey);
+    },
+    closed() { removeEventListener('keydown', onKey); if (st) st.destroy(); clearTimeout(saveT); api.saveRoll(dir, roll); },
+    hints: () => {
+      const id = stageName();
+      return [['dpad', id === 'cull' ? 'Along / rate' : id === 'print' ? 'Along / which frames' : 'Along the strip', null], ['lb', 'Stage'],
+        id === 'cull' ? ['a', 'Keeper'] : id === 'print' ? ['a', 'Print'] : id === 'loupe' ? ['a', 'Pull back'] : ['a', 'Look closer'],
+        ...(id === 'cull' ? [['x', 'Cut']] : id === 'print' ? [['x', 'Format']] : []), ['menu', 'Menu'], ['b', id === 'loupe' ? 'Pull back' : 'Home']];
+    },
+    actions(a, v) {
+      const id = stageName();
+      if (a === 'left') { st.jog(-1); return true; }
+      if (a === 'right') { st.jog(1); return true; }
+      if (a === 'lb') { setStage(stageI - 1); return true; }
+      if (a === 'rb') { setStage(stageI + 1); return true; }
+      if (a === 'up' || a === 'down') {
+        const d = a === 'up' ? 1 : -1;
+        if (id === 'cull') { const f = frames[st.index]; if (!f.cut) { const r = Math.max(0, Math.min(5, (f.rating | 0) + d)); if (r !== (f.rating | 0)) rate(r || f.rating); } }
+        else if (id === 'print') cycleSet(d);
+        return true;
+      }
+      if (a === 'a') {
+        if (id === 'cull') keeper(); else if (id === 'print') doPrint(); else if (id === 'loupe') setStage(prevStage); else setStage(2);
+        return true;
+      }
+      if (a === 'peek') { if (v === true) { if (id === 'cull') cutIt(); else if (id === 'print') { fmtI = (fmtI + 1) % FORMATS.length; sync(); } } return true; }
+      if (a === 'b') { if (id === 'loupe') { setStage(prevStage); return true; } go(Home()); return true; }
       if (a === 'menu') {
         openOverlay(Menu(roll.name, [
-          ['Cull the roll', () => big(frames.findIndex((f) => !f.cut && !f.rating && !f.keep) < 0 ? 0 : frames.findIndex((f) => !f.cut && !f.rating && !f.keep))],
-          ['Print the roll\u2026', () => printDialog()],
+          ['Cull the roll', () => setStage(1)],
+          ['Print the roll…', () => printDialog()],
+          ['Print this frame', () => exportFrame(st.index)],
           ['Home', () => go(Home())],
-          [`Delete ${roll.name}\u2026`, () => deleteRoll(dir, roll, () => go(Home()))],
+          [`Delete ${roll.name}…`, () => deleteRoll(dir, roll, () => go(Home()))],
         ]));
-        return;
+        return true;
       }
       return false;
     },
@@ -1568,7 +1479,7 @@ function LarpResults(dir, roll, reveal) {
       if (id === 'delete') return deleteRoll(dir, roll, () => go(Home()));
       return false;
     },
-    back: () => go(Home()),
+    back: () => { if (stageName() === 'loupe') { setStage(prevStage); return; } go(Home()); },
   };
 }
 

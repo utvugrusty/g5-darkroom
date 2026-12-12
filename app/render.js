@@ -125,6 +125,7 @@ export function strip(frames, stock, cellH, opts = {}) {
   const fit = (c) => { const s = Math.min(cellW / c.width, cellH / c.height); return [Math.round(c.width * s), Math.round(c.height * s)]; };
   // the frames, each in its 36 x 24 window; the window's edges aren't machine-straight, and soft
   pics.forEach((c, k) => {
+    if (opts.blank) return;                                     // leader film: no picture
     const x0 = gap + k * (cellW + gap);
     const [w, h] = fit(c);
     const x = x0 + (cellW - w) / 2, y = top + (cellH - h) / 2;
@@ -175,6 +176,7 @@ export function strip(frames, stock, cellH, opts = {}) {
   const step = Math.max(cellW * 0.9, g.measureText(label + '    ').width + cellW * 0.25);
   for (let x = gap + cellW * 0.08; x < W - g.measureText(label).width; x += step) g.fillText(label, x, ty);
   frames.forEach((f, k) => {
+    if (opts.blank) return;
     const x0 = gap + k * (cellW + gap);
     const n = frameNo(f.index);
     g.fillText(String(n), x0 + cellW * 0.12, by);
@@ -191,8 +193,12 @@ export function strip(frames, stock, cellH, opts = {}) {
       g.restore();
     }
   });
-  if (opts.push) { g.fillText(opts.push > 0 ? `+${opts.push}` : String(opts.push), W - cellW * 0.25, ty); }
+  if (opts.push && !opts.blank) { g.fillText(opts.push > 0 ? `+${opts.push}` : String(opts.push), W - cellW * 0.25, ty); }
   g.restore();
+  if (opts.tail) {                                              // the cut end of the roll
+    g.save(); g.globalCompositeOperation = 'destination-out'; g.beginPath();
+    g.moveTo(W * 0.62, 0); g.lineTo(W, 0); g.lineTo(W, H); g.lineTo(W * 0.62, H); g.lineTo(W * 0.8, H * 0.78); g.lineTo(W * 0.8, H * 0.22); g.closePath(); g.fill(); g.restore();
+  }
   return c;
 }
 

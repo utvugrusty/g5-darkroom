@@ -50,8 +50,8 @@ export function lookOf(stock) {
   return LOOKS.neutral;
 }
 
-// Two renderings of the same real-canister geometry: 'max' is chrome and gloss, 'min' is soft and matte.
-const curLook = () => (document.body && document.body.dataset.look === 'max' ? 'max' : 'min');
+// A canister built the way a real one is: cylinder, rolled caps, a spool, the leader out of the side. Matte and softly shaded.
+const curLook = () => 'min';
 export function canister(stock, mode = curLook()) {
   const k = mode + ':' + stock.key;
   if (!cache.has(k)) cache.set(k, svg(stock, lookOf(stock), mode));
