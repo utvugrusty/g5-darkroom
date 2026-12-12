@@ -539,7 +539,7 @@ button:active, .pressed { transform: scale(0.96) !important; }
 .sfilm .fhead { display: flex; flex-direction: column; gap: 2px; } .sfilm .fbrand { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
 .sfilm .fname { font-size: 26px; font-weight: 800; } .sfilm .fnote { color: var(--dim); font-size: 13px; }
 .sfilm .frows { display: flex; flex-direction: column; gap: 8px; }
-.sfilm .fr { display: flex; align-items: center; justify-content: space-between; gap: 18px; font-size: 14px; color: #cdbf9f; }
+.sfilm .fprow { display: flex; align-items: center; justify-content: space-between; gap: 18px; font-size: 14px; color: #cdbf9f; }
 .sfilm .stepper { display: inline-flex; align-items: center; gap: 10px; } .sfilm .stepper b { min-width: 96px; text-align: center; font-size: 15px; color: #ece6dc; }
 .sfilm .stp { width: 32px; height: 32px; border-radius: 8px; border: 1px solid #4a3e32; background: #1a1411; color: #ece6dc; font-size: 18px; cursor: pointer; }
 .sfilm .fcount { font-size: 13px; color: var(--dim); max-width: 420px; }
@@ -569,3 +569,38 @@ button:active, .pressed { transform: scale(0.96) !important; }
 
 .panel .grp { margin: 6px 0 -6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .panel .set { flex: none; }
+
+/* ---- the editor */
+.lab { grid-template-columns: 1fr 340px; }
+.lab .left { grid-template-rows: 46px 1fr 124px; }
+.tbar { display: flex; align-items: center; gap: 6px; padding: 0 12px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+.tbar .sp { flex: 1; } .tbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
+.tbb { height: 32px; padding: 0 12px; border-radius: 8px; color: var(--dim); font-size: 13px; font-weight: 600; transition: background .15s, color .15s; }
+.tbb:hover:not(:disabled) { background: var(--bg3); color: var(--text); } .tbb.on { background: var(--bg3); color: var(--accent); } .tbb:disabled { opacity: .35; cursor: default; }
+.tbar .btn.small { height: 32px; padding: 0 16px; }
+.lab .panel { width: 340px; padding: 0 0 24px; gap: 0; background: #141211; }
+.histbox { padding: 14px 16px 6px; } .hist { width: 100%; height: 90px; display: block; border-radius: 6px; background: #0b0a09; }
+.tools2 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 6px 16px 12px; border-bottom: 1px solid var(--line); }
+.tools2 .btn { height: 32px; font-size: 13px; }
+.sect { border-bottom: 1px solid var(--line); }
+.shead { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 16px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); text-align: left; }
+.shead:hover { color: var(--text); } .chev { display: inline-block; transition: transform .15s; font-size: 10px; } .sect.open .chev { transform: rotate(90deg); }
+.sbody { display: none; padding: 2px 16px 14px; flex-direction: column; gap: 10px; } .sect.open .sbody { display: flex; }
+.sl { padding: 6px 8px 4px; border-radius: 8px; border: 1px solid transparent; } .sl.cur { border-color: #4a4137; background: #1a1714; }
+.sl .sh { display: flex; justify-content: space-between; font-size: 13px; color: #c9c1b4; } .sl .val { font-variant-numeric: tabular-nums; color: var(--dim); font-weight: 600; } .sl.mod .val { color: var(--accent); }
+.sl input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 2px 0 0; background: transparent; cursor: ew-resize; }
+.sl input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #3a342d; }
+.sl input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6.5px; border-radius: 50%; background: #e9e4da; border: 0; box-shadow: 0 1px 4px #0008; }
+.sl.mod input[type=range]::-webkit-slider-thumb { background: var(--accent); }
+.stockrow { display: flex; align-items: center; gap: 12px; padding: 4px 0 8px; } .stockrow .can-img { width: 46px; }
+.sinfo2 { flex: 1; min-width: 0; } .sinfo2 .b { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); } .sinfo2 .n { font-size: 18px; font-weight: 800; } .sinfo2 .d { font-size: 12px; color: var(--dim); }
+.curvebox { display: flex; flex-direction: column; gap: 6px; } svg.curve { width: 100%; aspect-ratio: 1; background: #0b0a09; border-radius: 8px; touch-action: none; cursor: crosshair; }
+.cgrid { stroke: #2a2520; stroke-width: 1; } .cgrid.dia { stroke: #3a342d; stroke-dasharray: 4 4; } .cpath { stroke: #e9e4da; stroke-width: 2; } .cdot { fill: var(--accent); stroke: #0b0a09; stroke-width: 2; cursor: grab; }
+.chint { font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; gap: 8px; align-items: center; } .lnk { color: var(--accent); font-size: 12px; font-weight: 600; }
+.bands { display: flex; gap: 8px; justify-content: space-between; padding: 2px 4px 6px; }
+.bdot { width: 26px; height: 26px; border-radius: 50%; background: var(--c); border: 2px solid transparent; opacity: .6; } .bdot.on { opacity: 1; border-color: #fff; transform: scale(1.12); } .bdot.mod:not(.on) { opacity: .95; box-shadow: 0 0 0 2px #0b0a09, 0 0 0 4px var(--c); }
+.geo { display: flex; flex-direction: column; gap: 10px; } .grow { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #c9c1b4; } .grow.col { flex-direction: column; align-items: flex-start; gap: 6px; } .grow .btns { display: flex; gap: 6px; }
+.chips, .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip2 { padding: 6px 11px; border-radius: 999px; background: var(--bg3); border: 1px solid var(--line); color: #c9c1b4; font-size: 12.5px; font-weight: 600; cursor: pointer; } .chip2:hover { border-color: #5a5045; } .chip2.on { background: #e9e4da; color: #14110f; border-color: transparent; } .chip2.add { color: var(--accent); border-style: dashed; }
+.nameinp { width: 100%; padding: 12px 14px; margin: 8px 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg3); color: var(--text); font-size: 16px; }
+.lab .view { background: #0a0908; }

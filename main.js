@@ -295,7 +295,7 @@ function menuBar(win) {
       { label: 'Home', accelerator: 'CmdOrCtrl+Shift+H', click: send('home') },
       ...(mac ? [] : [{ type: 'separator' }, { label: 'Settings…', accelerator: 'Ctrl+,', click: send('settings') }, { role: 'quit' }]),
     ] },
-    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: 'Edit', submenu: [{ label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: send('undo') }, { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: send('redo') }, { type: 'separator' }, { label: 'Copy Settings', accelerator: 'Shift+CmdOrCtrl+C', click: send('copy-settings') }, { label: 'Paste Settings', accelerator: 'Shift+CmdOrCtrl+V', click: send('paste-settings') }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: 'View', submenu: [
       { label: 'Film Fridge', accelerator: 'CmdOrCtrl+F', click: send('fridge') },
       { label: 'Whole Roll', accelerator: 'CmdOrCtrl+G', click: send('roll') },

@@ -3,6 +3,7 @@ import * as input from './input.js';
 import * as lab from './lab.js';
 import * as render from './render.js';
 import { canImg, lookOf, LOOKS } from './icons.js';
+import * as canister3d from './canister3d.js';
 import { cameraSVG, printSVG } from './scenes.js';
 import { createStrip } from './strip.js';
 
@@ -31,7 +32,7 @@ const fmtPush = (p) => (p === 0 ? 'Box speed' : p > 0 ? `Push +${p}` : `Pull ${p
 const dayText = (t) => new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
 // ---------- app state
-let INFO, SETTINGS, STOCKS, SEP = '/';
+let INFO, SETTINGS, STOCKS, STATS = {}, BLURBS = {}, SEP = '/';
 const byKey = (k) => STOCKS.find((s) => s.key === k) || STOCKS[0];
 function saveSettings() { api.setSettings(SETTINGS); }
 const isPinned = (k) => (SETTINGS.pinned || []).includes(k);
@@ -431,24 +432,67 @@ function RollProgress(kind, sub, stock) {
 // ---------- GRAIN LAB
 function GrainLab(dir, roll) {
   const frames = roll.frames || [];
-  let idx = 0, setting = 0, zoom = 1, pan = { x: 0, y: 0 }, peek = false;
-  let canvas, badge, busy, strip, shelf, panel, stockIdx = Math.max(0, STOCKS.findIndex((s) => s.key === roll.stock));
-  let shown = null, original = null, rendering = false, again = false, saveT, fade = false, ghost;
+  roll.mode = 'grain';
+  let idx = 0, zoom = 1, pan = { x: 0, y: 0 }, peek = false, compare = false, split = 0.5, setting = 0;
+  let canvas, ghost, badge, busy, strip, panel, histEl, tbBtns = {}, stockIdx = Math.max(0, STOCKS.findIndex((s) => s.key === roll.stock));
+  let shown = null, original = null, rendering = false, again = false, saveT, fade = false, onKey, clip = null;
   const thumbs = new Map();
-  const adj = (name, key, grp) => ({ name, grp, get: () => frames[idx]?.adj?.[key] || 0, set: (v) => { const f = frames[idx]; v = Math.round(clamp(v, -100, 100)); if (v) (f.adj ||= {})[key] = v; else if (f.adj) { delete f.adj[key]; if (!Object.keys(f.adj).length) delete f.adj; } }, min: -100, max: 100, def: 0, speed: 70, fmt: (v) => (v > 0 ? `+${v}` : `${v}`), ticks: ['−100', '0', '+100'] });
-  const SETTINGS_LIST = [
-    { name: 'Exposure', grp: 'Light', get: () => frames[idx]?.ev || 0, set: (v) => { frames[idx].ev = Math.round(clamp(v, -3, 3) * 100) / 100; }, min: -3, max: 3, def: 0, speed: 2.2, fmt: fmtEV, ticks: ['−3', '0', '+3'] },
-    adj('Contrast', 'contrast'), adj('Highlights', 'highlights'), adj('Shadows', 'shadows'), adj('Whites', 'whites'), adj('Blacks', 'blacks'),
-    { ...adj('Temperature', 'temp', 'Colour'), ticks: ['Cool', '0', 'Warm'] }, { ...adj('Tint', 'tint'), ticks: ['Green', '0', 'Magenta'] }, adj('Saturation', 'sat'),
-    { name: 'Push / Pull', grp: 'Film', get: () => roll.push || 0, set: (v) => { roll.push = clamp(Math.round(v), -2, 3); }, min: -2, max: 3, def: 0, step: 1, fmt: fmtPush, ticks: ['−2', '0', '+3'] },
-    { name: 'Grain', get: () => roll.grain ?? 1, set: (v) => { roll.grain = Math.round(clamp(v, 0, 2) * 100) / 100; }, min: 0, max: 2, def: 1, speed: 1.4, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`), ticks: ['Off', 'Stock', '2×'] },
-    { name: 'Halation', get: () => roll.halation ?? 1, set: (v) => { roll.halation = Math.round(clamp(v, 0, 2) * 100) / 100; }, min: 0, max: 2, def: 1, speed: 1.4, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`), ticks: ['Off', 'Stock', '2×'] },
-  ];
-  SETTINGS_LIST.forEach((s, i) => { if (i && !s.grp) s.grp = SETTINGS_LIST[i - 1].grp; });
-  let stepAcc = 0;
   const stock = () => STOCKS[stockIdx];
   const save = () => { clearTimeout(saveT); saveT = setTimeout(() => api.saveRoll(dir, roll), 400); };
+  const F = () => frames[idx];
+  const sv = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
+  // ---- the sliders. Each one reads and writes the photo (or the roll) it belongs to.
+  const adjGet = (k) => F()?.adj?.[k] || 0;
+  const adjSet = (k, v) => { const f = F(); v = Math.round(v); if (v) (f.adj ||= {})[k] = v; else if (f.adj) { delete f.adj[k]; if (!Object.keys(f.adj).length) delete f.adj; } };
+  const sgn = (v) => (v > 0 ? `+${v}` : `${v}`);
+  const SL = (name, o) => ({ name, min: -100, max: 100, def: 0, stp: 1, speed: 60, fmt: sgn, ...o });
+  const A = (name, key, o) => SL(name, { get: () => adjGet(key), set: (v) => adjSet(key, v), ...o });
+  const BANDS = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'];
+  const BCOL = ['#e5483b', '#ee8a2b', '#e8cf2e', '#4fb552', '#35b9b4', '#3a78e0', '#8b5cd6', '#d84fa6'];
+  let band = 0;
+  const hslGet = (k) => F()?.hsl?.[band]?.[k] || 0;
+  const hslSet = (k, v) => { const f = F(); v = Math.round(v); const h = (f.hsl ||= {}); const b = (h[band] ||= {}); if (v) b[k] = v; else delete b[k]; if (!Object.keys(b).length) delete h[band]; if (!Object.keys(h).length) delete f.hsl; };
+  const SECTIONS = [
+    { id: 'film', title: 'Film', sliders: [
+      SL('Push / Pull', { film: true, get: () => roll.push || 0, set: (v) => { roll.push = clamp(Math.round(v), -2, 3); }, min: -2, max: 3, speed: 3, fmt: fmtPush }),
+      SL('Grain', { min: 0, max: 2, def: 1, stp: 0.05, speed: 1.4, get: () => roll.grain ?? 1, set: (v) => { roll.grain = Math.round(clamp(v, 0, 2) * 100) / 100; }, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`) }),
+      SL('Halation', { min: 0, max: 2, def: 1, stp: 0.05, speed: 1.4, get: () => roll.halation ?? 1, set: (v) => { roll.halation = Math.round(clamp(v, 0, 2) * 100) / 100; }, fmt: (v) => (v === 1 ? 'As the stock' : `${Math.round(v * 100)}%`) })] },
+    { id: 'light', title: 'Light', sliders: [
+      SL('Exposure', { min: -3, max: 3, stp: 0.05, speed: 2.2, get: () => F()?.ev || 0, set: (v) => { F().ev = Math.round(clamp(v, -3, 3) * 100) / 100; }, fmt: fmtEV }),
+      A('Contrast', 'contrast'), A('Highlights', 'highlights'), A('Shadows', 'shadows'), A('Whites', 'whites'), A('Blacks', 'blacks')] },
+    { id: 'curve', title: 'Tone curve', custom: 'curve' },
+    { id: 'colour', title: 'Colour', sliders: [A('Temperature', 'temp'), A('Tint', 'tint'), A('Vibrance', 'vib'), A('Saturation', 'sat')] },
+    { id: 'mixer', title: 'Colour mixer', custom: 'mixer', sliders: [
+      SL('Hue', { get: () => hslGet('h'), set: (v) => hslSet('h', v) }), SL('Saturation', { get: () => hslGet('s'), set: (v) => hslSet('s', v) }), SL('Brightness', { get: () => hslGet('l'), set: (v) => hslSet('l', v) })] },
+    { id: 'effects', title: 'Effects', sliders: [A('Vignette', 'vig'), A('Fade', 'fade', { min: 0, max: 100, fmt: (v) => `${v}` })] },
+    { id: 'detail', title: 'Detail', sliders: [A('Sharpening', 'sharp', { min: 0, max: 100, fmt: (v) => `${v}` })] },
+    { id: 'geo', title: 'Geometry', custom: 'geo', sliders: [A('Straighten', 'angle', { min: -150, max: 150, speed: 90, fmt: (v) => `${(v / 10).toFixed(1)}°` })] },
+    { id: 'presets', title: 'Presets', custom: 'presets' },
+  ];
+  const ALLS = SECTIONS.flatMap((s) => (s.sliders || []).map((d) => Object.assign(d, { sect: s.id })));
+  const open = () => (SETTINGS.editOpen ||= { film: true, light: true, colour: true });
+  const syncers = [];
+
+  // ---- undo and redo: a snapshot of what can change, taken before each change
+  const FKEYS = ['ev', 'adj', 'curve', 'hsl', 'rot', 'mark'], RKEYS = ['push', 'grain', 'halation', 'crop', 'border', 'date', 'wb', 'scan', 'stock'];
+  const snap = () => JSON.stringify({ i: idx, f: Object.fromEntries(FKEYS.map((k) => [k, F()?.[k]])), r: Object.fromEntries(RKEYS.map((k) => [k, roll[k]])) });
+  const undo = [], redo = [];
+  function gesture() { const s = snap(); if (undo[undo.length - 1] !== s) { undo.push(s); if (undo.length > 120) undo.shift(); } redo.length = 0; paintTb(); }
+  function restore(s) {
+    const o = JSON.parse(s), f = frames[o.i];
+    FKEYS.forEach((k) => { if (o.f[k] === undefined) delete f[k]; else f[k] = o.f[k]; });
+    RKEYS.forEach((k) => { if (o.r[k] === undefined) delete roll[k]; else roll[k] = o.r[k]; });
+    const si = STOCKS.findIndex((x) => x.key === roll.stock); if (si >= 0) stockIdx = si;
+    idx = o.i; zoom = 1; pan = { x: 0, y: 0 }; original = null;
+    markCur(); refreshThumb(); refreshAll(); save(); draw();
+  }
+  let lastU = 0;
+  const once = () => { const t = performance.now(), ok = t - lastU > 120; lastU = t; return ok; };
+  function doUndo() { if (!once() || !undo.length) return; redo.push(snap()); restore(undo.pop()); paintTb(); }
+  function doRedo() { if (!once() || !redo.length) return; undo.push(snap()); restore(redo.pop()); paintTb(); }
+
+  // ---- drawing the photo
   async function draw() {
     if (!frames.length) return;
     if (rendering) { again = true; return; }
@@ -456,19 +500,20 @@ function GrainLab(dir, roll) {
     const i = idx, f = frames[i];
     try {
       const file = framePath(dir, f);
-      if (peek) {
+      if (peek || compare) {
         if (!original || original.i !== i || original.wb !== roll.wb) {
           const r = await lab.developPreview(file, roll, f, stock(), { original: true });
           original = { i, wb: roll.wb, canvas: lab.toCanvas(r), meta: r.meta };
         }
-        paint(render.shape(original.canvas, f.rot || 0, 'orig'));
-      } else {
+      }
+      if (peek) paint(render.shape(original.canvas, f.rot || 0, 'orig'));
+      else {
         const r = await lab.developPreview(file, roll, f, stock());
         const when = r.meta.timestamp && +r.meta.timestamp > 0 ? r.meta.timestamp : f.time;
         shown = render.finish(lab.toCanvas(r), f, i, roll, stock(), when);
         if (fade && !REDUCED && canvas.width) crossfade();
         fade = false;
-        paint(shown);
+        paint(shown); paintHist(shown);
       }
       badge.textContent = peek ? 'Original' : `${i + 1} / ${frames.length} · ${f.name}`;
       badge.classList.toggle('on', peek);
@@ -479,7 +524,6 @@ function GrainLab(dir, roll) {
     rendering = false; busy.classList.remove('on');
     if (again) { again = false; draw(); }
   }
-  // keep what was on screen on a canvas above, then let it fade off the new one
   function crossfade() {
     ghost.width = canvas.width; ghost.height = canvas.height;
     ghost.getContext('2d').drawImage(canvas, 0, 0);
@@ -491,16 +535,41 @@ function GrainLab(dir, roll) {
     const W = canvas.clientWidth * dpr, H = canvas.clientHeight * dpr;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     const g = canvas.getContext('2d');
-    g.fillStyle = '#070606'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#0a0908'; g.fillRect(0, 0, W, H);
     const fit = Math.min((W - 40 * dpr) / src.width, (H - 40 * dpr) / src.height);
     const s = fit * zoom, w = src.width * s, hh = src.height * s;
     pan.x = clamp(pan.x, -Math.max(0, (w - W) / 2), Math.max(0, (w - W) / 2));
     pan.y = clamp(pan.y, -Math.max(0, (hh - H) / 2), Math.max(0, (hh - H) / 2));
     g.imageSmoothingQuality = 'high';
-    g.drawImage(src, (W - w) / 2 + pan.x, (H - hh) / 2 + pan.y, w, hh);
+    const x0 = (W - w) / 2 + pan.x, y0 = (H - hh) / 2 + pan.y;
+    g.drawImage(src, x0, y0, w, hh);
+    clip = { x0, y0, w, hh };
+    if (compare && original && !peek) {   // the original on the left of the line, your edit on the right
+      const o = render.shape(original.canvas, F().rot || 0, roll.crop || 'orig'), cx = clamp(x0 + w * split, x0, x0 + w);
+      g.save(); g.beginPath(); g.rect(x0, y0, cx - x0, hh); g.clip(); g.drawImage(o, x0, y0, w, hh); g.restore();
+      g.fillStyle = '#fff'; g.fillRect(cx - 1, y0, 2, hh);
+      g.beginPath(); g.arc(cx, y0 + hh / 2, 16 * dpr, 0, 7); g.fillStyle = '#fff'; g.fill();
+      g.fillStyle = '#111'; g.font = `700 ${12 * dpr}px sans-serif`; g.textAlign = 'center'; g.fillText('◂▸', cx, y0 + hh / 2 + 4 * dpr);
+      g.font = `600 ${12 * dpr}px sans-serif`; g.fillStyle = '#fffc'; g.textAlign = 'left'; g.fillText('BEFORE', x0 + 10 * dpr, y0 + 20 * dpr); g.textAlign = 'right'; g.fillText('AFTER', x0 + w - 10 * dpr, y0 + 20 * dpr);
+    }
+  }
+  function paintHist(src) {
+    if (!histEl) return;
+    const k = 200 / Math.max(src.width, src.height), w = Math.max(1, Math.round(src.width * k)), h2 = Math.max(1, Math.round(src.height * k));
+    const c = new OffscreenCanvas(w, h2), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h2);
+    const d = g.getImageData(0, 0, w, h2).data, R = new Uint32Array(64), G = new Uint32Array(64), B = new Uint32Array(64);
+    for (let i = 0; i < d.length; i += 4) { R[d[i] >> 2]++; G[d[i + 1] >> 2]++; B[d[i + 2] >> 2]++; }
+    const mx = Math.max(1, ...R.slice(1, 63), ...G.slice(1, 63), ...B.slice(1, 63)) * 1.05;
+    const cv = histEl, cg = cv.getContext('2d'), W = cv.width, H = cv.height;
+    cg.clearRect(0, 0, W, H); cg.globalCompositeOperation = 'lighter';
+    [[R, '#d6352a'], [G, '#2fb04a'], [B, '#2c6be0']].forEach(([a, col]) => {
+      cg.beginPath(); cg.moveTo(0, H);
+      for (let i = 0; i < 64; i++) cg.lineTo((i / 63) * W, H - Math.min(1, a[i] / mx) * H);
+      cg.lineTo(W, H); cg.closePath(); cg.fillStyle = col + 'bb'; cg.fill();
+    });
+    cg.globalCompositeOperation = 'source-over';
   }
 
-  // the roll is the same continuous strip here; the big preview above is the frame under the camera
   const bmps = new Map();
   async function getThumb(j) {
     if (bmps.has(j)) return bmps.get(j);
@@ -533,53 +602,159 @@ function GrainLab(dir, roll) {
   let st = null;
   function markCur() { if (st && st.index !== idx) st.to(idx); }
 
-  async function paintShelf() {
-    shelf.replaceChildren(...STOCKS.map((s, i) => {
-      return h('button.chip', { onclick: () => toStock(i), oncontextmenu: (e) => popAt([
-        [`Load ${s.name}`, () => toStock(i)],
-        [isPinned(s.key) ? 'Unpin' : 'Pin to the door', () => togglePin(s.key)],
-      ], e) }, canImg(s), h('span.tx', {}, h('span.nm', {}, s.short), h('span.is', {}, `${s.iso} · ${s.process}`)));
-    }));
-    markStock();
+  // ---- the panel: built once, then only updated, so a slider can be dragged
+  const secOpen = (id) => !!open()[id];
+  function curveBox() {
+    const W = 232, pts = () => F()?.curve || [[0, 0], [1, 1]];
+    const svg = sv('svg', { viewBox: `0 0 ${W} ${W}`, class: 'curve' });
+    const path = sv('path', { class: 'cpath', fill: 'none' }), dots = sv('g');
+    for (let i = 1; i < 4; i++) { svg.append(sv('line', { x1: i * W / 4, y1: 0, x2: i * W / 4, y2: W, class: 'cgrid' }), sv('line', { x1: 0, y1: i * W / 4, x2: W, y2: i * W / 4, class: 'cgrid' })); }
+    svg.append(sv('line', { x1: 0, y1: W, x2: W, y2: 0, class: 'cgrid dia' }), path, dots);
+    const P = (p) => [p[0] * W, (1 - p[1]) * W];
+    function paintCurve() {
+      const p = pts(), lut = lab.curveLut(p), d = [];
+      for (let i = 0; i <= 64; i++) { const x = i / 64, y = lut ? lut[Math.min(255, Math.round(x * 255))] : x; d.push(`${i ? 'L' : 'M'}${x * W},${(1 - y) * W}`); }
+      path.setAttribute('d', d.join(''));
+      dots.replaceChildren(...(F()?.curve ? p : []).map((q, i) => { const [x, y] = P(q); return sv('circle', { cx: x, cy: y, r: 6, class: 'cdot', 'data-i': i }); }));
+    }
+    const local = (e) => { const r = svg.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp(1 - (e.clientY - r.top) / r.height, 0, 1)]; };
+    let drag = -1;
+    svg.addEventListener('pointerdown', (e) => {
+      const p = pts().map((q) => [q[0], q[1]]), [x, y] = local(e);
+      gesture();
+      let hit = p.findIndex((q) => Math.hypot(q[0] - x, q[1] - y) < 0.06);
+      if (hit < 0) { p.push([x, y]); p.sort((a, b) => a[0] - b[0]); hit = p.findIndex((q) => q[0] === x && q[1] === y); }
+      F().curve = p; drag = hit; svg.setPointerCapture(e.pointerId); paintCurve();
+    });
+    svg.addEventListener('pointermove', (e) => {
+      if (drag < 0) return;
+      const p = F().curve, [x, y] = local(e), last = p.length - 1;
+      const lo = drag === 0 ? 0 : p[drag - 1][0] + 0.01, hi = drag === last ? 1 : p[drag + 1][0] - 0.01;
+      p[drag] = [drag === 0 ? 0 : drag === last ? 1 : clamp(x, lo, hi), y]; paintCurve(); changed();
+    });
+    const end = () => { if (drag >= 0) { drag = -1; const p = F().curve; if (p && p.length === 2 && p[0][1] === 0 && p[1][1] === 1) delete F().curve; paintCurve(); changed(); } };
+    svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+    svg.addEventListener('dblclick', (e) => {
+      const p = F().curve; if (!p) return; const [x, y] = local(e);
+      const i = p.findIndex((q, k) => k > 0 && k < p.length - 1 && Math.hypot(q[0] - x, q[1] - y) < 0.06);
+      if (i > 0) { gesture(); p.splice(i, 1); if (p.length === 2 && p[0][1] === 0 && p[1][1] === 1) delete F().curve; paintCurve(); changed(); }
+    });
+    syncers.push(paintCurve);
+    return h('div.curvebox', {}, svg, h('div.chint', {}, 'Click to add a point, drag to bend, double-click a point to remove.',
+      h('button.lnk', { onclick: () => { if (F().curve) { gesture(); delete F().curve; paintCurve(); changed(); } } }, 'Reset')));
   }
-  function markStock() {
-    [...shelf.children].forEach((c, i) => c.classList.toggle('cur', i === stockIdx));
-    shelf.children[stockIdx]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' });
+  function mixerBox() {
+    const chips = BANDS.map((n, i) => h('button.bdot', { title: n, style: { '--c': BCOL[i] }, onclick: () => { band = i; refreshAll(); } }));
+    syncers.push(() => chips.forEach((c, i) => { c.classList.toggle('on', i === band); c.classList.toggle('mod', !!F()?.hsl?.[i]); }));
+    return h('div.bands', {}, ...chips);
   }
-  let cardKey = null;
-  function paintPanel() {
-    const s = stock();
-    let card;
-    panel.replaceChildren(
-      card = h('div.stockcard', {}, h('div.top', {}, canImg(s, 'can-img incard'), h('div', {}, h('div.b', {}, s.brand), h('div.n', {}, s.name))), h('div.d', {}, s.note),
-        h('div.p', {}, h('span.pill', {}, `ISO ${s.iso}`), h('span.pill', {}, s.process), s.balance === 3200 ? h('span.pill', {}, 'Tungsten') : null, s.slide ? h('span.pill', {}, 'Slide') : null)),
-      ...SETTINGS_LIST.map((st, i) => {
-        const v = st.get(), f = (v - st.min) / (st.max - st.min);
-        const knob = h('span.knob', { style: { left: `${f * 100}%` } });
-        const zero = h('span.zero', { style: { left: `${((st.def || 0) - st.min) / (st.max - st.min) * 100}%` } });
-        const track = h('div.track', {}, zero, knob, h('div.ticks', {}, ...st.ticks.map((t) => h('span', {}, t))));
-        const drag = (e) => { const r = track.getBoundingClientRect(); st.set(st.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (st.max - st.min)); setting = i; changed(i); };
-        track.addEventListener('pointerdown', (e) => { track.setPointerCapture(e.pointerId); drag(e); track.onpointermove = drag; });
-        track.addEventListener('pointerup', () => { track.onpointermove = null; });
-        const row = h(`div.set${i === setting ? '.cur' : ''}`, { onclick: () => { if (setting !== i) { setting = i; paintPanel(); } }, ondblclick: () => { st.set(st.def || 0); setting = i; changed(i); } }, h('div.h', {}, st.name, h('b.num', {}, st.fmt(v))), track);
-        return i === 0 || SETTINGS_LIST[i - 1].grp !== st.grp ? [h('div.grp', {}, st.grp), row] : [row];
-      }).flat(),
-      h('div.looks', {},
-        h('span.pill', {}, `Crop ${roll.crop === 'orig' ? 'as shot' : roll.crop}`),
-        h('span.pill', {}, { none: 'No border', white: 'White print', strip: 'Film strip' }[roll.border]),
-        roll.date ? h('span.pill', {}, 'Date stamp') : null,
-        h('span.pill', {}, { shot: 'WB as shot', film: 'WB: film', tungsten: 'WB: tungsten' }[roll.wb])),
-    );
-    if (cardKey !== s.key) { if (cardKey) replay(card, 'swap'); cardKey = s.key; }
-    panel.querySelector('.set.cur')?.scrollIntoView({ block: 'nearest' });
+  function chips(list, get, set, cls = '') {
+    const box = h('div.chips' + cls);
+    const paintC = () => box.replaceChildren(...list.map(([v, t]) => h(`button.chip2${get() === v ? '.on' : ''}`, { onclick: () => { gesture(); set(v); paintC(); changed(); } }, t)));
+    paintC(); syncers.push(paintC); return box;
   }
-  function changed(i) { save(); paintPanel(); if (SETTINGS_LIST[i]?.name === 'Push / Pull') refreshThumb(); draw(); }
+  function geoBox() {
+    return h('div.geo', {},
+      h('div.grow', {}, h('span', {}, 'Rotate'), h('span.btns', {}, h('button.chip2', { onclick: () => rotate(-90) }, '↺ 90°'), h('button.chip2', { onclick: () => rotate(90) }, '↻ 90°'))),
+      h('div.grow.col', {}, h('span', {}, 'Crop'), chips([['orig', 'As shot'], ['3:2', '3:2'], ['4:5', '4:5'], ['1:1', '1:1'], ['9:16', '9:16']], () => roll.crop || 'orig', (v) => { roll.crop = v; })),
+      h('div.grow.col', {}, h('span', {}, 'Border'), chips([['none', 'None'], ['white', 'White print'], ['strip', 'Film strip']], () => roll.border || 'none', (v) => { roll.border = v; })),
+      h('div.grow.col', {}, h('span', {}, 'White balance'), chips([['shot', 'As shot'], ['film', 'Film'], ['tungsten', 'Tungsten']], () => roll.wb || 'shot', (v) => { roll.wb = v; original = null; })),
+      h('div.grow.col', {}, h('span', {}, 'Scan style'), chips([['neutral', 'Neutral'], ['warm', 'Warm'], ['cool', 'Cool']], () => roll.scan || 'neutral', (v) => { roll.scan = v; })),
+      h('div.grow.col', {}, h('span', {}, 'Date stamp'), chips([[false, 'Off'], [true, 'On']], () => !!roll.date, (v) => { roll.date = v; })));
+  }
+  function presetsBox() {
+    const box = h('div.presets');
+    const paintP = () => {
+      const P = SETTINGS.presets || [];
+      box.replaceChildren(...P.map((p, i) => h('button.chip2', { onclick: () => applyPreset(p), oncontextmenu: (e) => popAt([['Apply', () => applyPreset(p)], ['Delete preset', () => { SETTINGS.presets.splice(i, 1); saveSettings(); paintP(); }, true]], e) }, p.name)),
+        h('button.chip2.add', { onclick: () => openOverlay(NameSheet('Save a preset', 'Saves this photo’s exposure, tone, colour and effects.', `Look ${P.length + 1}`, (name) => { (SETTINGS.presets ||= []).push({ name, ev: F().ev || 0, adj: F().adj ? { ...F().adj } : undefined, curve: F().curve, hsl: F().hsl }); saveSettings(); paintP(); toast(`Saved “${name}”.`); })) }, '+ Save current'));
+      if (!P.length) box.append(h('div.chint', {}, 'Right-click a preset to delete it.'));
+    };
+    paintP(); return box;
+  }
+  function applyPreset(p) {
+    gesture(); const f = F();
+    f.ev = p.ev || 0; if (p.adj) f.adj = { ...p.adj }; else delete f.adj;
+    if (p.curve) f.curve = p.curve.map((q) => q.slice()); else delete f.curve;
+    if (p.hsl) f.hsl = JSON.parse(JSON.stringify(p.hsl)); else delete f.hsl;
+    refreshAll(); changed(); toast(`Applied “${p.name}”.`, 1400);
+  }
+  function stockCard() {
+    const box = h('div.stockrow');
+    const paintS = () => { const s = stock(); box.replaceChildren(canister3d.available() ? canister3d.spriteClone(s, -0.5) : canImg(s, 'can-img incard'), h('div.sinfo2', {}, h('div.b', {}, s.brand), h('div.n', {}, s.name), h('div.d', {}, `ISO ${s.iso} · ${s.process}`)), h('button.btn.small', { onclick: () => openFridge() }, 'Change')); };
+    paintS(); syncers.push(paintS); return box;
+  }
+  function slider(d) {
+    const val = h('b.val'), inp = h('input', { type: 'range', min: d.min, max: d.max, step: d.stp, value: d.def });
+    const row = h('div.sl', {}, h('div.sh', {}, h('span.nm', {}, d.name), val), inp);
+    d.row = row;
+    d.sync = () => { const v = d.get(); inp.value = v; val.textContent = d.fmt(v); row.classList.toggle('mod', v !== d.def); };
+    inp.addEventListener('pointerdown', () => { select(d); gesture(); });
+    inp.addEventListener('input', () => { d.set(+inp.value); d.sync(); changed(d); });
+    inp.addEventListener('change', () => inp.blur());
+    row.addEventListener('dblclick', () => { gesture(); d.set(d.def); d.sync(); changed(d); });
+    return row;
+  }
+  function select(d) { setting = ALLS.indexOf(d); ALLS.forEach((x) => x.row && x.row.classList.toggle('cur', x === d)); }
+  function buildPanel() {
+    histEl = h('canvas.hist', { width: 300, height: 90 });
+    const parts = [h('div.histbox', {}, histEl), h('div.tools2', {},
+      h('button.btn.small', { onclick: () => autoTone() }, 'Auto'),
+      h('button.btn.small', { onclick: () => resetPhoto() }, 'Reset'),
+      h('button.btn.small', { onclick: () => copySettings() }, 'Copy'),
+      h('button.btn.small', { onclick: () => pasteSettings() }, 'Paste'))];
+    SECTIONS.forEach((s) => {
+      const body = h('div.sbody', {}, s.id === 'film' ? stockCard() : null, s.custom === 'curve' ? curveBox() : null, s.custom === 'mixer' ? mixerBox() : null,
+        ...(s.sliders || []).map(slider), s.custom === 'geo' ? geoBox() : null, s.custom === 'presets' ? presetsBox() : null);
+      const head = h('button.shead', { onclick: () => { open()[s.id] = !open()[s.id]; saveSettings(); sec.classList.toggle('open', !!open()[s.id]); } }, h('span.chev', {}, '▸'), s.title);
+      const sec = h(`div.sect${open()[s.id] ? '.open' : ''}`, { 'data-id': s.id }, head, body);
+      parts.push(sec);
+    });
+    panel.replaceChildren(...parts);
+    refreshAll();
+  }
+  function refreshAll() { ALLS.forEach((d) => d.sync && d.sync()); syncers.forEach((f) => f()); select(ALLS[setting] || ALLS[0]); paintTb(); }
+  function changed(d) {
+    save();
+    if (d && d.film && d.name === 'Push / Pull') refreshThumb();
+    draw();
+  }
+  // ---- the bar above the photo
+  function paintTb() {
+    if (!tbBtns.undo) return;
+    tbBtns.undo.disabled = !undo.length; tbBtns.redo.disabled = !redo.length;
+    tbBtns.compare.classList.toggle('on', compare);
+    tbBtns.zoom.textContent = zoom > 1 ? '100%' : 'Fit';
+    const m = F()?.mark; tbBtns.pick.classList.toggle('on', m === 'fav'); tbBtns.rej.classList.toggle('on', m === 'skip');
+  }
+  function mark(m) { gesture(); const f = F(); f.mark = f.mark === m ? null : m; refreshThumb(); save(); paintTb(); }
+  function rotate(d) { gesture(); const f = F(); f.rot = (((f.rot || 0) + d) % 360 + 360) % 360; refreshThumb(); changed(); }
+  function resetPhoto() { gesture(); const f = F(); FKEYS.filter((k) => k !== 'rot' && k !== 'mark').forEach((k) => delete f[k]); refreshAll(); changed(); }
+  let clipboard = null;
+  function copySettings() { const f = F(); clipboard = JSON.parse(JSON.stringify({ ev: f.ev || 0, adj: f.adj, curve: f.curve, hsl: f.hsl })); toast('Copied this photo’s settings.', 1400); }
+  function pasteSettings(all) {
+    if (!clipboard) { toast('Copy a photo’s settings first.'); return; }
+    gesture();
+    (all ? frames : [F()]).forEach((f) => { f.ev = clipboard.ev; ['adj', 'curve', 'hsl'].forEach((k) => { if (clipboard[k]) f[k] = JSON.parse(JSON.stringify(clipboard[k])); else delete f[k]; }); });
+    refreshAll(); changed(); toast(all ? 'Pasted onto every photo.' : 'Pasted.', 1400);
+  }
+  async function autoTone() {
+    if (!frames.length) return;
+    gesture(); busy.classList.add('on');
+    try {
+      const f = F(), r = await lab.developPreview(framePath(dir, f), roll, f, stock(), { auto: true, ev: 0 });
+      f.ev = Math.round(clamp(r.ev, -3, 3) * 20) / 20; refreshAll(); changed();
+    } catch (e) { toast('Auto failed: ' + e.message, 4000); }
+    busy.classList.remove('on');
+  }
+  function toggleCompare() { compare = !compare; if (compare) { original = null; } paintTb(); draw(); }
+  function toggleZoom() { zoom = zoom > 1 ? 1 : 2.5; pan = { x: 0, y: 0 }; paintTb(); if (shown) paint(peek && original ? render.shape(original.canvas, F().rot || 0, 'orig') : shown); }
   function toFrame(i, fromStrip) {
     if (!frames.length) return;
     idx = clamp(i, 0, frames.length - 1); zoom = 1; pan = { x: 0, y: 0 }; original = null; fade = true;
-    if (!fromStrip) markCur(); paintPanel(); draw();
+    if (!fromStrip) markCur(); refreshAll(); draw();
   }
-  // the fridge shows the frame you're on, in whichever film you're looking at
+  // the film shelf shows the frame you're on, in whichever film you're looking at
   function openFridge() {
     openOverlay(StockBrowser(roll.stock, (k) => toStock(STOCKS.findIndex((s) => s.key === k)), frames.length ? async (k, cv) => {
       const f = frames[idx];
@@ -592,12 +767,12 @@ function GrainLab(dir, roll) {
     } : null));
   }
   function toStock(i) {
+    gesture();
     stockIdx = (i + STOCKS.length) % STOCKS.length;
     roll.stock = stock().key; SETTINGS.lastStock = roll.stock; saveSettings();
     input.rumble(0.18, 0, 25);
-    markStock(); save(); paintPanel(); fade = true; draw(); refreshThumb();
+    save(); refreshAll(); fade = true; draw(); refreshThumb();
   }
-
   const wheelSlots = () => [
     { ic: '▦', name: 'Shelf', v: stock().short, run: () => openFridge() },
     { ic: '★', name: 'Pinned', v: `${(SETTINGS.pinned || []).length} stocks`, run: () => {
@@ -615,28 +790,46 @@ function GrainLab(dir, roll) {
     { ic: '⚑', name: 'Mark', v: { fav: 'Favorite', skip: 'Skip' }[frames[idx]?.mark] || 'None', run: () => openOverlay(Picker('Mark this frame', [['fav', '★ Favorite'], ['skip', '✕ Skip when developing'], ['none', 'No mark']], frames[idx]?.mark || 'none', (v) => { frames[idx].mark = v === 'none' ? null : v; refreshThumb(idx); save(); })) },
   ];
 
-  function developRoll(only) {
-    const todo = only ? [[frames[idx], idx]] : frames.map((f, i) => [f, i]).filter(([f]) => f.mark !== 'skip');
-    openOverlay(Confirm(only ? 'Export this photo?' : 'Export the roll?', `${todo.length} frame${todo.length === 1 ? '' : 's'} on ${stock().brand} ${stock().name}${roll.push ? `, ${fmtPush(roll.push).toLowerCase()}` : ''}, full size, into ${roll.name}/Developed.${only ? '' : ' Skipped frames stay out.'}`, 'Export', async () => {
-      const prog = openOverlay(Progress('Exporting', `0 of ${todo.length}`));
-      const out = `${dir}${SEP}Developed`;
-      let n = 0;
-      try {
-        const st = stock(), t0 = performance.now();
-        await lab.runLanes(todo, async ([f, i], lane) => {
-          const r = await lab.developFull(framePath(dir, f), roll, f, st, {}, lane);
-          const when = r.meta.timestamp && +r.meta.timestamp > 0 ? r.meta.timestamp : f.time;
-          let c = render.finish(lab.toCanvas(r), f, i, roll, st, when);
-          c = sized(c);
-          const base = f.name.replace(/\.[^.]+$/, '');
-          await api.writeFile(`${out}${SEP}${base} ${st.short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
-          n++;
-          prog.set(n / todo.length, `${n} of ${todo.length}${eta(t0, n, todo.length)}`);
-        });
-        closeOverlay();
-        openOverlay(Confirm('Exported', `${n} frame${n === 1 ? '' : 's'} in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
-      } catch (e) { closeOverlay(); toast('Export stopped: ' + e.message, 6000); }
-    }));
+  // ---- exporting: one photo or the roll, at the size you choose
+  function exportDialog() {
+    const o = { scope: 'photo', size: SETTINGS.size === 'web' ? 'web' : SETTINGS.size === 'small' ? 'small' : 'full', q: SETTINGS.quality || 92 };
+    let sum;
+    const todoOf = () => (o.scope === 'photo' ? [[F(), idx]] : frames.map((f, i) => [f, i]).filter(([f]) => f.mark !== 'skip'));
+    const seg = (list, cur, set) => h('div.segs', {}, ...list.map(([v, t]) => h(`button.seg${v === cur ? '.on' : ''}`, { nav: true, onclick: (e) => { set(v); e.currentTarget.parentNode.querySelectorAll('.seg').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); upd(); } }, t)));
+    const upd = () => { sum.textContent = `${todoOf().length} photo${todoOf().length === 1 ? '' : 's'} on ${stock().brand} ${stock().name}${roll.push ? ', ' + fmtPush(roll.push).toLowerCase() : ''}, into ${roll.name}/Developed.${o.scope === 'roll' ? ' Photos marked as rejects stay out.' : ''}`; };
+    return openOverlay({
+      mount(el) {
+        sum = h('p.sub');
+        el.append(h('div.sheet.printset', {}, h('h2', {}, 'Export'),
+          h('div.plabel', {}, 'What'), seg([['photo', 'This photo'], ['roll', 'The whole roll']], o.scope, (v) => { o.scope = v; }),
+          h('div.plabel', {}, 'Size'), seg([['full', 'Full size'], ['web', 'Web, 2048 px'], ['small', 'Social, 1080 px']], o.size, (v) => { o.size = v; }),
+          h('div.plabel', {}, 'JPEG quality'), seg([[80, '80'], [90, '90'], [92, '92'], [100, 'Max']], o.q, (v) => { o.q = v; }),
+          sum, h('div.prow.btns', {}, h('button.btn.go', { nav: true, class: 'btn go want', onclick: () => { SETTINGS.size = o.size; SETTINGS.quality = o.q; saveSettings(); closeOverlay(); runExport(todoOf()); } }, 'Export'), h('button.btn.ghost', { nav: true, onclick: () => closeOverlay() }, 'Cancel'))));
+        upd();
+      },
+      hints: () => [['dpad', 'Move', null], ['a', 'Choose'], ['b', 'Cancel']],
+      actions(a) { if (a === 'b') { closeOverlay(); return true; } return false; },
+    });
+  }
+  async function runExport(todo) {
+    const prog = openOverlay(Progress('Exporting', `0 of ${todo.length}`));
+    const out = `${dir}${SEP}Developed`;
+    let n = 0;
+    try {
+      const st = stock(), t0 = performance.now();
+      await lab.runLanes(todo, async ([f, i], lane) => {
+        const r = await lab.developFull(framePath(dir, f), roll, f, st, {}, lane);
+        const when = r.meta.timestamp && +r.meta.timestamp > 0 ? r.meta.timestamp : f.time;
+        let c = render.finish(lab.toCanvas(r), f, i, roll, st, when);
+        c = sized(c);
+        const base = f.name.replace(/\.[^.]+$/, '');
+        await api.writeFile(`${out}${SEP}${base} ${st.short}.jpg`, await render.jpeg(c, (SETTINGS.quality || 92) / 100));
+        n++;
+        prog.set(n / todo.length, `${n} of ${todo.length}${eta(t0, n, todo.length)}`);
+      });
+      closeOverlay();
+      openOverlay(Confirm('Exported', `${n} photo${n === 1 ? '' : 's'} in ${roll.name}/Developed.`, 'Show the folder', () => api.open(out), 'Done'));
+    } catch (e) { closeOverlay(); toast('Export stopped: ' + e.message, 6000); }
   }
 
   return {
@@ -644,24 +837,51 @@ function GrainLab(dir, roll) {
     mount(root) {
       canvas = h('canvas'); ghost = h('canvas.ghost'); badge = h('div.badge'); busy = h('div.busy');
       const view = h('div.view', {}, canvas, ghost, badge, busy);
-      view.addEventListener('dblclick', () => this.actions('zoom'));
-      let drag = null;
-      view.addEventListener('pointerdown', (e) => { if (zoom > 1) { drag = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); } });
-      view.addEventListener('pointermove', (e) => { if (drag) { pan.x += (e.clientX - drag.x) * devicePixelRatio; pan.y += (e.clientY - drag.y) * devicePixelRatio; drag = { x: e.clientX, y: e.clientY }; if (shown) paint(peek && original ? original.canvas : shown); } });
-      view.addEventListener('pointerup', () => { drag = null; });
+      view.addEventListener('dblclick', () => toggleZoom());
+      let drag = null, dsplit = false;
+      view.addEventListener('pointerdown', (e) => {
+        if (compare && clip) { const r = canvas.getBoundingClientRect(), cx = (clip.x0 + clip.w * split) / (devicePixelRatio || 1) + r.left; if (Math.abs(e.clientX - cx) < 24) { dsplit = true; view.setPointerCapture(e.pointerId); return; } }
+        if (zoom > 1) { drag = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); }
+      });
+      view.addEventListener('pointermove', (e) => {
+        if (dsplit && clip) { split = clamp((e.clientX - canvas.getBoundingClientRect().left) * (devicePixelRatio || 1) - clip.x0, 0, clip.w) / clip.w; if (shown) paint(shown); return; }
+        if (drag) { pan.x += (e.clientX - drag.x) * devicePixelRatio; pan.y += (e.clientY - drag.y) * devicePixelRatio; drag = { x: e.clientX, y: e.clientY }; if (shown) paint(peek && original ? render.shape(original.canvas, F().rot || 0, 'orig') : shown); }
+      });
+      view.addEventListener('pointerup', () => { drag = null; dsplit = false; });
+      view.addEventListener('wheel', (e) => { e.preventDefault(); const z = clamp(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, 8); if (z !== zoom) { zoom = z; paintTb(); if (shown) paint(shown); } }, { passive: false });
+      const tb = (key, label, fn, title) => (tbBtns[key] = h('button.tbb', { title: title || label, onclick: fn }, label));
+      const bar = h('div.tbar', {}, tb('undo', '↶', doUndo, 'Undo (Ctrl+Z)'), tb('redo', '↷', doRedo, 'Redo (Ctrl+Shift+Z)'), h('i.sep'),
+        tb('compare', 'Before / After', toggleCompare, 'Drag the line to compare (\\)'), tb('zoom', 'Fit', toggleZoom, 'Zoom (F)'), h('i.sep'),
+        tb('pick', '★ Pick', () => mark('fav'), 'Pick (P)'), tb('rej', '✕ Reject', () => mark('skip'), 'Reject: stays out of the roll export (X)'),
+        h('span.sp'), h('button.btn.small.primary', { onclick: () => exportDialog() }, 'Export…'));
       st = createStrip({ n: frames.length, leader: 2, tail: true, start: 0, stage: 'band', cell: (i) => cell(i), blank: (k) => blankCell(k),
         onIndex: (i) => { if (i !== idx) toFrame(i, true); }, onTap: (i) => { st.to(i); } });
-      strip = h('div.filmstrip.sband', {}, st.el); shelf = h('div.shelf'); panel = h('div.panel');
-      root.append(h('div.lab', {}, h('div.left', {}, view, strip, shelf), panel));
-      paintShelf(); paintPanel();
+      strip = h('div.filmstrip.sband', {}, st.el); panel = h('div.panel');
+      root.append(h('div.lab', {}, h('div.left', {}, bar, view, strip), panel));
+      buildPanel();
       new ResizeObserver(() => { if (shown) paint(shown); }).observe(view);
       if (!frames.length) badge.textContent = 'This roll has no frames.';
       draw();
+      onKey = (e) => {
+        if (stack.length || (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range')) return;
+        const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+        if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+        else if (mod && k === 'y') { e.preventDefault(); doRedo(); }
+        else if (mod && e.shiftKey && k === 'c') { e.preventDefault(); copySettings(); }
+        else if (mod && e.shiftKey && k === 'v') { e.preventDefault(); pasteSettings(); }
+        else if (mod) return;
+        else if (k === 'p') mark('fav'); else if (k === 'x') mark('skip');
+        else if (k === 'a') autoTone(); else if (k === '\\') toggleCompare();
+        else if (k === 'r') { const d = ALLS[setting]; if (d) { gesture(); d.set(d.def); d.sync(); changed(d); } }
+        else if (k === 'pageup' || k === '[') nudge(-1); else if (k === 'pagedown' || k === ']') nudge(1);
+      };
+      addEventListener('keydown', onKey);
     },
     leave() {
+      removeEventListener('keydown', onKey);
       if (st) st.destroy();
       clearTimeout(saveT); api.saveRoll(dir, roll);
-      if (shown) {                                              // a small print of where you left off, for the light table at home
+      if (shown) {                                              // a small print of where you left off, for the home screen
         const k = Math.min(1, 640 / Math.max(shown.width, shown.height));
         const c = new OffscreenCanvas(Math.round(shown.width * k), Math.round(shown.height * k));
         c.getContext('2d').drawImage(shown, 0, 0, c.width, c.height);
@@ -669,43 +889,51 @@ function GrainLab(dir, roll) {
       }
     },
     cmd(id) {
-      if (id === 'export') return developRoll();
+      if (id === 'export') return exportDialog();
+      if (id === 'undo') return doUndo();
+      if (id === 'redo') return doRedo();
+      if (id === 'copy-settings') return copySettings();
+      if (id === 'paste-settings') return pasteSettings();
       if (id === 'delete') return deleteRoll(dir, roll, () => { clearTimeout(saveT); current.leave = null; go(Home()); });
       if (id === 'fridge') return openFridge();
       return false;
     },
-    hints: () => [['leftright', 'Frame', null], ['updown', 'Setting', null], ['trig', 'Adjust', null], ['bumpers', 'Stock', null], ['y', 'Wheel'], ['x', 'Original'], '|', ['view', 'Roll'], ['menu', 'Menu']],
+    hints: () => [['leftright', 'Photo', null], ['updown', 'Setting', null], ['trig', 'Adjust', null], ['bumpers', 'Film', null], ['y', 'Wheel'], ['x', 'Original'], '|', ['view', 'Roll'], ['menu', 'Menu']],
     actions(a, v) {
       if (a === 'left') return toFrame(idx - 1);
       if (a === 'right') return toFrame(idx + 1);
-      if (a === 'up') { setting = (setting + SETTINGS_LIST.length - 1) % SETTINGS_LIST.length; return paintPanel(); }
-      if (a === 'down') { setting = (setting + 1) % SETTINGS_LIST.length; return paintPanel(); }
+      if (a === 'up' || a === 'down') {
+        const vis = ALLS.filter((d) => secOpen(d.sect)), at = Math.max(0, vis.indexOf(ALLS[setting])), nx = vis[(at + (a === 'down' ? 1 : vis.length - 1)) % vis.length];
+        if (nx) { select(nx); nx.row.scrollIntoView({ block: 'nearest' }); }
+        return;
+      }
       if (a === 'lb') return toStock(stockIdx - 1);
       if (a === 'rb') return toStock(stockIdx + 1);
       if (a === 'adjust') {
-        const st = SETTINGS_LIST[setting];
-        if (!frames.length) return;
-        if (st.step) {
-          stepAcc += v * 2.2;
-          if (Math.abs(stepAcc) >= 1) { st.set(st.get() + Math.sign(stepAcc)); stepAcc = 0; changed(setting); }
-        } else { st.set(st.get() + v * st.speed); changed(setting); }
-        return;
+        const d = ALLS[setting];
+        if (!d || !frames.length) return;
+        if (!d.__g) { gesture(); d.__g = true; clearTimeout(d.__t); }
+        clearTimeout(d.__t); d.__t = setTimeout(() => { d.__g = false; }, 600);
+        if (d.film) { d.__acc = (d.__acc || 0) + v * 2.2; if (Math.abs(d.__acc) >= 1) { d.set(d.get() + Math.sign(d.__acc)); d.__acc = 0; } }
+        else d.set(d.get() + v * d.speed * (d.max - d.min) / 200);
+        d.sync(); changed(d); return;
       }
       if (a === 'peek') { if (peek !== v) { peek = v; draw(); } return; }
-      if (a === 'zoom') { zoom = zoom > 1 ? 1 : 2.5; pan = { x: 0, y: 0 }; if (shown) paint(peek && original ? render.shape(original.canvas, frames[idx].rot || 0) : shown); return; }
+      if (a === 'zoom') return toggleZoom();
       if (a === 'pan') { if (zoom > 1 && shown) { pan.x -= v.dx * 1400; pan.y -= v.dy * 1400; paint(shown); } return; }
       if (a === 'wheel') { if (v.phase === 'open') openOverlay(Wheel(wheelSlots(), v.sticky)); return; }
       if (a === 'view') { openOverlay(RollGrid(frames, thumbs, idx, (i) => toFrame(i))); return; }
       if (a === 'menu') {
         openOverlay(Menu('Edit', [
-          ['Export this photo…', () => developRoll(true)],
-          ['Export the roll…', () => developRoll()],
-          ['Reset this photo’s adjustments', () => { const f = frames[idx]; delete f.adj; f.ev = 0; changed(); }],
-          ['Copy this photo’s adjustments to every photo', () => { const f = frames[idx]; frames.forEach((g) => { if (g !== f) { g.ev = f.ev || 0; if (f.adj) g.adj = { ...f.adj }; else delete g.adj; } }); changed(); toast('Copied to every photo.'); }],
-          [`Scan style: ${{ neutral: 'Neutral', warm: 'Warm & soft', cool: 'Cool & crisp' }[roll.scan || 'neutral']}`, () => openOverlay(Picker('Scan style', [['neutral', 'Neutral'], ['warm', 'Warm & soft'], ['cool', 'Cool & crisp']], roll.scan || 'neutral', (s) => { roll.scan = s; changed(); }))],
+          ['Export…', exportDialog],
+          ['Auto tone for this photo', autoTone],
+          ['Undo', doUndo], ['Redo', doRedo],
+          ['Copy this photo’s settings', copySettings], ['Paste settings', () => pasteSettings()], ['Paste settings onto every photo', () => pasteSettings(true)],
+          ['Reset this photo', resetPhoto],
+          ['Keyboard shortcuts', () => openOverlay(ShortcutsSheet())],
           ['Settings', () => openOverlay(SettingsSheet())],
           ['Home', () => go(Home())],
-          [`Delete ${roll.name}\u2026`, () => deleteRoll(dir, roll, () => { clearTimeout(saveT); current.leave = null; go(Home()); })],
+          [`Delete ${roll.name}…`, () => deleteRoll(dir, roll, () => { clearTimeout(saveT); current.leave = null; go(Home()); })],
         ]));
         return;
       }
@@ -714,6 +942,24 @@ function GrainLab(dir, roll) {
       return false;
     },
   };
+  function nudge(d) { const dd = ALLS[setting]; if (!dd) return; gesture(); dd.set(dd.get() + d * (dd.stp || 1) * (dd.max - dd.min > 50 ? 5 : 1)); dd.sync(); changed(dd); }
+}
+function NameSheet(title, sub, initial, done) {
+  return {
+    mount(el) {
+      const inp = h('input', { type: 'text', value: initial, maxlength: 32, class: 'nameinp' });
+      const ok = () => { const v = inp.value.trim(); if (v) { closeOverlay(); done(v); } };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') closeOverlay(); e.stopPropagation(); });
+      el.append(h('div.sheet', {}, h('h2', {}, title), h('p.sub', {}, sub), inp, h('div.prow.btns', {}, h('button.btn.go', { nav: true, onclick: ok }, 'Save'), h('button.btn.ghost', { nav: true, onclick: () => closeOverlay() }, 'Cancel'))));
+      setTimeout(() => { inp.focus(); inp.select(); }, 30);
+    },
+    hints: () => [['a', 'Save'], ['b', 'Cancel']],
+    actions(a) { if (a === 'b') { closeOverlay(); return true; } return false; },
+  };
+}
+function ShortcutsSheet() {
+  const rows = [['← →', 'Previous / next photo'], ['↑ ↓', 'Pick a slider'], ['Z / C (hold)', 'Nudge the slider'], ['Q / E', 'Previous / next film'], ['Space (hold)', 'See the original'], ['\\', 'Before / after'], ['A', 'Auto tone'], ['P / X', 'Pick / reject'], ['R', 'Reset the slider'], ['[ / ]', 'Nudge the slider by a step'], ['F', 'Zoom in or out'], ['Double-click', 'Reset a slider, or zoom the photo'], ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'], ['Ctrl+Shift+C / V', 'Copy / paste settings'], ['G', 'The roll as a grid'], ['Tab (hold)', 'The wheel']];
+  return { mount(el) { el.append(h('div.sheet.wide', {}, h('h2', {}, 'Keyboard shortcuts'), h('table.controls', {}, ...rows.map(([k, t]) => h('tr', {}, h('th', {}, k), h('td', {}, t)))))); } };
 }
 function eta(t0, n, total) {
   if (n < 2 || n >= total) return '';
@@ -721,7 +967,7 @@ function eta(t0, n, total) {
   return left < 60 ? ` \u00B7 under a minute left` : ` \u00B7 about ${Math.round(left / 60)} min left`;
 }
 function sized(c) {
-  const max = SETTINGS.size === 'web' ? 2048 : 0;
+  const max = SETTINGS.size === 'web' ? 2048 : SETTINGS.size === 'small' ? 1080 : 0;
   if (!max || Math.max(c.width, c.height) <= max) return c;
   const s = max / Math.max(c.width, c.height);
   const o = new OffscreenCanvas(Math.round(c.width * s), Math.round(c.height * s));
@@ -828,81 +1074,101 @@ function Wheel(slots, sticky) {
     },
   };
 }
-// the film fridge: shelves by look, the door holds your pinned films, and the picked can lifts out
-const SHELVES = [['Warm & soft', ['warm', 'soft', 'pastel']], ['Vivid & true', ['vivid', 'neutral', 'cool']], ['Night & cine', ['tungsten']],
-  ['Strange chemistry', ['xpro', 'red', 'ir']], ['Black & white', ['bw', 'bwsoft']]];
+// the film select screen: pick your film like a character. A roster of little sprites, a big live 3D canister, stats from the film tables.
+const TABS = [['colour', 'Colour'], ['slide', 'Slide'], ['bw', 'Black & white'], ['strange', 'Cine & FX']];
+const catOf = (s) => {
+  const lk = Object.keys(LOOKS).find((k) => LOOKS[k] === lookOf(s));
+  if (['tungsten', 'xpro', 'red', 'ir'].includes(lk)) return 'strange';
+  if (s.process === 'E-6' || s.process === 'K-14') return 'slide';
+  if (s.process === 'B&W') return 'bw';
+  return 'colour';
+};
+const STAT_ROWS = [['Speed', 'speed'], ['Contrast', 'contrast'], ['Punch', 'punch'], ['Grain', 'grain'], ['Halo', 'halation'], ['Warmth', 'warmth']];
 function StockBrowser(cur, pick, preview) {
-  let root, focusKey = cur, pv, pvT, info, loadBtn, door;
-  const lookKey = (s) => Object.keys(LOOKS).find((k) => LOOKS[k] === lookOf(s));
-  const shelfOf = (s) => SHELVES.findIndex(([, ls]) => ls.includes(lookKey(s)));
-  function can(s, where) {
-    return h(`button.fcan${s.key === cur ? '.cur' : ''}`, { nav: true, 'data-key': s.key, 'data-where': where, title: `${s.brand} ${s.name}`,
-      onclick: () => { if (focusKey === s.key || input.kind === 'touch') { closeOverlay(); pick(s.key); } else show(s.key); },
-      ondblclick: () => { closeOverlay(); pick(s.key); },
-      oncontextmenu: (e) => popAt([[`Load ${s.name}`, () => { closeOverlay(); pick(s.key); }], [isPinned(s.key) ? 'Take off the door' : 'Pin to the door', () => { togglePin(s.key); paintDoor(); }]], e) },
-    canImg(s, 'can-img'), where === 'door' ? h('span.dn', {}, s.name) : null);
+  let root, focusKey = cur, tab = catOf(byKey(cur)), hero3, pvT, locked = false, grid, tabsEl, side, pinsEl, pv, kh;
+  const use3d = canister3d.available();
+  const cellFor = (s, small) => {
+    const art = use3d ? canister3d.spriteClone(s, -0.5) : canImg(s, 'can-img');
+    return h(`button.fcell${s.key === cur ? '.cur' : ''}${small ? '.small' : ''}`, { nav: true, 'data-key': s.key, title: `${s.brand} ${s.name}`,
+      onclick: () => { if (focusKey === s.key || input.kind === 'touch') lockIn(s.key); else show(s.key); },
+      ondblclick: () => lockIn(s.key),
+      oncontextmenu: (e) => popAt([[`Lock in ${s.name}`, () => lockIn(s.key)], [isPinned(s.key) ? 'Unpin' : 'Pin it', () => { togglePin(s.key); paintPins(); }]], e) },
+      art, small ? null : h('span.fn', {}, s.name.replace(/^(Kodak|Fujifilm|Fujichrome|Fujicolor|Ilford|Agfa|Rollei|Lomography)\s+/i, '')));
   }
-  function paintDoor() {
+  function paintTabs() { tabsEl.replaceChildren(...TABS.map(([k, t]) => h(`button.ftab${k === tab ? '.on' : ''}`, { nav: true, onclick: () => { tab = k; paintGrid(); paintTabs(); } }, t))); }
+  function paintGrid(focus) {
+    const list = STOCKS.filter((s) => catOf(s) === tab);
+    grid.replaceChildren(...list.map((s) => cellFor(s)));
+    const start = grid.querySelector(`[data-key="${focusKey}"]`) || grid.querySelector('.fcell');
+    if (start) { if (!list.some((s) => s.key === focusKey)) show(start.dataset.key, true); mark(); if (focus) setFocus(start); }
+  }
+  function paintPins() {
     const P = (SETTINGS.pinned || []).map(byKey);
-    door.replaceChildren(h('div.dl', {}, 'Door · pinned'), ...(P.length ? P.map((s) => can(s, 'door')) : [h('div.dempty', {}, 'Nothing pinned yet.')]),
-      h('div.dhelp', {}, `${input.glyph('menu')} or right-click a film to pin it here.`));
-    root.querySelectorAll('.fcan').forEach((e) => e.classList.toggle('pinned', isPinned(e.dataset.key)));
+    pinsEl.replaceChildren(h('span.pl', {}, 'Pinned'), ...(P.length ? P.map((s) => cellFor(s, true)) : [h('span.pe', {}, 'Nothing pinned. Press Menu on a film to pin it.')]));
+    mark();
   }
-  function show(k) {
-    focusKey = k;
-    const s = byKey(k), look = lookOf(s);
-    root.querySelectorAll('.fcan').forEach((e) => e.classList.toggle('lift', e.dataset.key === k));
-    info.replaceChildren(h('div.br', {}, s.brand), h('h2', {}, s.name),
-      h('div.tags', {}, h('span.tag', { style: { background: look.colour, color: '#fff' } }, look.word), s.iso ? h('span.tag', {}, `ISO ${s.iso}`) : null, s.process ? h('span.tag', {}, s.process) : null,
-        isPinned(k) ? h('span.tag', {}, '★ On the door') : null));
-    loadBtn.textContent = `Load ${s.name}`;
+  const mark = () => root.querySelectorAll('.fcell').forEach((e) => { e.classList.toggle('lift', e.dataset.key === focusKey); e.classList.toggle('pinned', isPinned(e.dataset.key)); });
+  function statBars(s) {
+    const st = STATS[s.key] || {};
+    return STAT_ROWS.filter(([, k]) => !(s.mono && (k === 'punch' || k === 'warmth'))).map(([label, k]) => {
+      const v = st[k] || 0;
+      return h('div.stat', {}, h('span.sn', {}, label), h('span.cells', {}, ...Array.from({ length: 10 }, (_, i) => h(`i${i < v ? '.f' + Math.min(4, Math.floor(i / 2.5)) : ''}`))), h('b.sv', {}, String(v)));
+    });
+  }
+  function show(k, quiet) {
+    const same = k === focusKey; focusKey = k;
+    const s = byKey(k), look = lookOf(s), bl = BLURBS[k] || {};
+    mark();
+    if (hero3 && !same) hero3.swap(s);
+    side.querySelector('.hbrand').textContent = s.brand;
+    side.querySelector('.hname').textContent = s.name;
+    side.querySelector('.hclass').textContent = bl.cls || look.word;
+    side.querySelector('.hline').textContent = bl.line || s.note || '';
+    side.querySelector('.hstats').replaceChildren(...statBars(s));
+    side.querySelector('.htags').replaceChildren(h('span.tag', { style: { background: look.colour } }, look.word), h('span.tag', {}, `ISO ${s.iso}`), h('span.tag', {}, s.process), ...(isPinned(k) ? [h('span.tag.pin', {}, '★ Pinned')] : []));
+    if (!quiet && !same) input.rumble(0.1, 0, 15);
     if (preview && pv) {
-      clearTimeout(pvT);
-      pv.classList.add('busy');
-      pvT = setTimeout(async () => {
-        try { await preview(k, pv.querySelector('canvas')); } catch {}
-        if (focusKey === k) { pv.classList.remove('busy'); pv.querySelector('.lbl').textContent = `Your frame in ${s.name}`; }
-      }, 180);
+      clearTimeout(pvT); pv.classList.add('busy');
+      pvT = setTimeout(async () => { try { await preview(k, pv.querySelector('canvas')); } catch {} if (focusKey === k) { pv.classList.remove('busy'); pv.querySelector('.lbl').textContent = `Your frame in ${s.name}`; } }, 180);
     }
+  }
+  function lockIn(k) {
+    if (locked) return; locked = true; show(k, true);
+    root.classList.add('locked'); sfx('click'); input.rumble(0.5, 0.2, 120);
+    if (hero3) hero3.lock();
+    setTimeout(() => { if (hero3) hero3.stop(); closeOverlay(); pick(k); }, REDUCED ? 60 : 640);
+  }
+  function randomPick() {
+    const list = [...grid.querySelectorAll('.fcell')]; if (!list.length) return;
+    let n = 0; const go = () => { const c = list[Math.floor(Math.random() * list.length)]; setFocus(c); show(c.dataset.key, true); if (++n < 7) setTimeout(go, 60 + n * 22); else input.rumble(0.2, 0.1, 40); }; go();
   }
   return {
     noFocus: true,
     mount(el) {
       el.classList.add('full');
-      door = h('div.door');
-      info = h('div.finfo');
-      loadBtn = h('button.btn.primary.load', { nav: true, onclick: () => { closeOverlay(); pick(focusKey); } });
+      tabsEl = h('div.ftabs'); grid = h('div.fgrid'); pinsEl = h('div.fpins');
       pv = preview ? h('div.fpv.busy', {}, h('canvas'), h('div.lbl', {}, 'Developing a preview…')) : h('div.fpv.blind', {}, h('div.lbl', {}, 'Shooting blind: you’ll see it in the tank.'));
-      const body = h('div.fbody', {}, ...SHELVES.map(([label], i) => {
-        const list = STOCKS.filter((s) => shelfOf(s) === i);
-        if (!list.length) return null;
-        const row = h('div.fr', { onwheel: (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } } }, ...list.map((s) => can(s, 'shelf')));
-        return h('div.fshelf', {}, h('div.fl', {}, label), row, h('div.glass'));
-      }));
-      root = h('div.fridge', {}, door, h('div.fcase', {}, body), h('div.fside', {}, pv, info, loadBtn));
+      hero3 = use3d ? canister3d.hero(byKey(cur), 120, 160) : null;
+      const stage = h('div.hstage', {}, hero3 ? hero3.canvas : canImg(byKey(cur), 'can-img big'), h('i.spark.s1'), h('i.spark.s2'), h('i.spark.s3'), h('div.floor'));
+      side = h('div.fhero', {}, h('div.hbrand'), h('h2.hname'), h('div.hclass'),
+        h('div.hrow', {}, stage, h('div.hstats')), h('p.hline'), h('div.htags'),
+        h('div.hbot', {}, pv, h('div.hbtns', {}, h('button.btn.go', { nav: true, onclick: () => lockIn(focusKey) }, 'Lock in'), h('button.btn', { nav: true, onclick: () => { togglePin(focusKey); paintPins(); show(focusKey, true); } }, 'Pin'), h('button.btn', { nav: true, onclick: randomPick }, 'Random'))));
+      root = h('div.fsel', {}, h('div.fhead', {}, h('h2', {}, 'Choose your film'), tabsEl),
+        h('div.fmain', {}, h('div.fleft', {}, grid, pinsEl), side));
       el.append(root);
-      paintDoor();
-      // hovering looks, clicking again (or double-clicking) loads
-      root.addEventListener('pointerover', (e) => { const c = e.target.closest && e.target.closest('.fcan'); if (c && e.pointerType === 'mouse' && c.dataset.key !== focusKey) show(c.dataset.key); });
-      const start = root.querySelector(`.fcan[data-key="${cur}"][data-where="shelf"]`) || root.querySelector('.fcan');
-      show(start.dataset.key); queueMicrotask(() => setFocus(start));
+      paintTabs(); paintGrid(true); paintPins(); show(focusKey, true);
+      root.addEventListener('pointerover', (e) => { const c = e.target.closest && e.target.closest('.fcell'); if (c && e.pointerType === 'mouse' && c.dataset.key !== focusKey) show(c.dataset.key); });
+      addEventListener('keydown', kh = (e) => { if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA/.test(e.target.tagName)) randomPick(); });
     },
-    hints: () => [['dpad', 'Move', null], ['lb', 'Shelf', null], ['a', 'Load'], ['menu', 'Pin'], ['b', 'Back']],
+    closed() { if (hero3) hero3.stop(); removeEventListener('keydown', kh); },
+    hints: () => [['dpad', 'Move', null], ['lb', 'Film type', null], ['a', 'Lock in'], ['menu', 'Pin'], ['view', 'Random'], ['b', 'Back']],
     actions(a) {
-      const f = root.querySelector('.fcan.focus');
-      if ((a === 'left' || a === 'right') && f && f.dataset.where === 'shelf') {
-        const sib = a === 'left' ? f.previousElementSibling : f.nextElementSibling;
-        if (sib) { setFocus(sib); show(sib.dataset.key); input.rumble(0.1, 0, 15); return; }
-        if (a === 'right') return;
-      }
-      if (['up', 'down', 'left', 'right'].includes(a)) { navMove(a); const n = root.querySelector('.fcan.focus'); if (n && n.dataset.key !== focusKey) { show(n.dataset.key); input.rumble(0.1, 0, 15); } return; }
-      if (a === 'lb' || a === 'rb') {
-        const rows = [...root.querySelectorAll('.frow')]; const at = Math.max(0, rows.findIndex((r) => r.contains(f)));
-        const n = rows[(at + (a === 'rb' ? 1 : -1) + rows.length) % rows.length].querySelector('.fcan');
-        setFocus(n); show(n.dataset.key); return;
-      }
-      if (a === 'a') { if (f) { closeOverlay(); pick(f.dataset.key); } return; }
-      if (a === 'menu') { if (f) { togglePin(f.dataset.key); paintDoor(); show(focusKey); } return; }
+      const f = root.querySelector('.fcell.focus');
+      if (a === 'lb' || a === 'rb') { const i = TABS.findIndex(([k]) => k === tab); tab = TABS[(i + (a === 'rb' ? 1 : TABS.length - 1)) % TABS.length][0]; paintTabs(); paintGrid(true); input.rumble(0.1, 0, 15); return; }
+      if (['up', 'down', 'left', 'right'].includes(a)) { navMove(a); const n = root.querySelector('.fcell.focus'); if (n && n.dataset.key !== focusKey) show(n.dataset.key); return; }
+      if (a === 'a') { if (f) lockIn(f.dataset.key); else return false; return; }
+      if (a === 'menu') { if (f) { togglePin(f.dataset.key); paintPins(); show(focusKey, true); } return; }
+      if (a === 'view') { randomPick(); return; }
       return false;
     },
   };
@@ -1004,6 +1270,7 @@ function CreditsSheet() {
         h('p', {}, 'The film stocks, their colour tables and the darkroom’s maths (exposure, halation, grain) come from ', link('M-Film', 'https://github.com/HNGSeries/mfilm-canon-film-simulation'), ', film simulation for Canon cameras on Magic Lantern, GPL v2.'),
         h('p', {}, 'Colour for many stocks comes from ', link('spektrafilm', 'https://github.com/andreavolpato/spektrafilm'), ' by Andrea Volpato, and from Pat David’s ', link('film emulation LUTs', 'https://github.com/patdavid/Film-Luts'), ', both under CC BY-SA 4.0.'),
         h('p', {}, 'RAW files are read with ', link('LibRaw', 'https://www.libraw.org'), ' (LGPL 2.1 / CDDL), through ', link('libraw-wasm', 'https://github.com/ybouane/LibRaw-Wasm'), '.'),
+        h('p', {}, 'The pixel look uses the fonts ', link('Press Start 2P', 'https://fonts.google.com/specimen/Press+Start+2P'), ' and ', link('Pixelify Sans', 'https://fonts.google.com/specimen/Pixelify+Sans'), ' (SIL Open Font License), and the 3D canisters are drawn with ', link('three.js', 'https://threejs.org'), ' (MIT).'),
         h('p', {}, 'Film names are the trademarks of their makers and are used only to say which film a look is modelled on. Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.'),
         h('button.btn', { nav: true, onclick: () => closeOverlay() }, 'Close')));
     },
@@ -1261,9 +1528,9 @@ function Darkroom(dir, roll) {
       filmBox = h('div.sfilm', {},
         h('div.fleft', {}, h('div.fhead', {}, h('div.fbrand'), h('div.fname'), h('div.fnote')), h('div.fcount')),
         h('div.frs', {},
-          h('div.fr', {}, h('span', {}, 'Film'), h('button.btn', { onclick: openShelf }, 'Change film…')),
-          h('div.fr', {}, h('span', {}, 'Develop at'), h('span.stepper', {}, stepper(-1), h('b.pv'), stepper(1))),
-          h('div.fr', {}, h('span', {}, 'Date stamp'), h('button.btn', { onclick: toggleDate }, h('b.dv'))),
+          h('div.fprow', {}, h('span', {}, 'Film'), h('button.btn', { onclick: openShelf }, 'Change film…')),
+          h('div.fprow', {}, h('span', {}, 'Develop at'), h('span.stepper', {}, stepper(-1), h('b.pv'), stepper(1))),
+          h('div.fprow', {}, h('span', {}, 'Date stamp'), h('button.btn', { onclick: toggleDate }, h('b.dv'))),
           h('button.btn.primary.go', { onclick: develop }, 'Develop')));
       devNote = h('div.sdev', {}, 'Developing…');
       keepBtn = h('button.btn.keepbtn', { onclick: keeper }, h('span.tk', {}, '✓'), 'Keeper');
@@ -1351,6 +1618,7 @@ function menuCmd(id) {
     updates: () => { fresh(); openOverlay(UpdateSheet()); },
     settings: () => { fresh(); openOverlay(SettingsSheet()); },
     controls: () => { fresh(); openOverlay(ControlsSheet()); },
+    undo: () => {}, redo: () => {}, 'copy-settings': () => {}, 'paste-settings': () => {},
     'new-edit': () => go(Importer()),
     'new-blind': () => go(Importer()),
     home: () => go(Home()),
@@ -1389,6 +1657,8 @@ let inputAction;
   SEP = INFO.platform === 'win32' ? '\\' : '/';
   SETTINGS = await api.getSettings();
   STOCKS = await lab.loadStocks();
+  try { STATS = await (await fetch('films/stats.json')).json(); BLURBS = await (await fetch('films/blurbs.json')).json(); } catch {}
+  try { await Promise.all(['28px "Pixel Head"', '12px "Pixel Body"'].map((f) => document.fonts.load(f))); } catch {}
   inputAction = (a, v) => {
     const ov = stack[stack.length - 1];
     if (ov) { if (ov.actions && ov.actions(a, v) !== false) return; if (a === 'a') navPress(); return; }

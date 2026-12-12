@@ -83,18 +83,30 @@ export function filmBalance(kelvin) {
 
 // ---- the scanner: the frame's key, as M-Film's lab reads it (every fourth pixel)
 export function scannerEV(img) {
+  // what a lab's auto-density does: judge the frame by a centre-weighted average, but never let it burn the highlights
   const { width: w, height: h, data } = img;
-  let acc = 0, n = 0;
-  for (let y = 0; y < h; y += 4)
+  const hist = new Uint32Array(1024);
+  let acc = 0, wsum = 0, n = 0;
+  for (let y = 0; y < h; y += 4) {
+    const dy = (y / h - 0.5) * 2;
     for (let x = 0; x < w; x += 4) {
-      const i = (y * w + x) * 3;
+      const i = (y * w + x) * 3, dx = (x / w - 0.5) * 2;
       let l = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 65535;
       if (l > 1) l = 1;
-      acc += Math.log(l + 1e-4); n++;
+      const cw = 1 + 1.2 * Math.max(0, 1 - Math.hypot(dx, dy));
+      acc += cw * Math.log(l + 1e-4); wsum += cw; n++;
+      hist[Math.min(1023, (l * 1023) | 0)]++;
     }
-  const key = n ? Math.exp(acc / n) : 0.11;
-  const ev = Math.log2(0.11 / key);
-  return ev < -2 ? -2 : ev > 3.5 ? 3.5 : ev;
+  }
+  if (!n) return 0;
+  const key = Math.exp(acc / wsum);
+  const evKey = Math.log2(0.11 / key);
+  let cum = 0, hi = 1;
+  for (let i = 0; i < 1024; i++) { cum += hist[i]; if (cum >= n * 0.995) { hi = Math.max(0.02, i / 1023); break; } }
+  const evHi = Math.log2(0.96 / hi);
+  let ev = Math.min(evKey, evHi + 1.1);                 // film has room in the highlights: allow a stop or so
+  ev *= 0.9;                                            // a lab evens things out, it doesn't flatten them
+  return ev < -2.2 ? -2.2 : ev > 3 ? 3 : ev;
 }
 
 // ---- the lab's scanner: how the operator sets the scan up
@@ -200,11 +212,14 @@ export function develop(img, stock, lut, o = {}) {
   }
 
   const res = [0, 0, 0];
-  const A = o.adj ? { contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, sat: 0, ...o.adj } : null;                       // the editor's sliders, each -1 to 1
+  const A = o.adj ? { contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, sat: 0, vib: 0, ...o.adj } : null;
+  const curve = o.curve || null, hsl = o.hsl || null;                       // the editor's sliders, each -1 to 1
   const csc = pp.contrast * scan.contrast * (A ? 1 + 0.6 * (A.contrast || 0) : 1), sat = pp.sat * (A ? Math.max(0, 1 + (A.sat || 0)) : 1), sh = pp.shadow;
-  const tone = !!(A && (A.highlights || A.shadows || A.whites || A.blacks));
+  const tone = !!(A && (A.highlights || A.shadows || A.whites || A.blacks)) || !!curve;
+  const colour = !!(A && A.vib) || !!hsl;
   const bump = (c, mid, wid) => { const d = (c - mid) / wid; return Math.exp(-d * d); };
   const toneC = (c) => {
+    if (curve) { const p = c * 255, i0 = Math.min(254, p | 0), t = p - i0; c = curve[i0] * (1 - t) + curve[i0 + 1] * t; }
     c += A.shadows * 0.16 * bump(c, 0.27, 0.2) + A.highlights * 0.16 * bump(c, 0.74, 0.2);
     if (A.blacks) { const t = Math.max(0, 1 - c / 0.3); c += A.blacks * 0.08 * t * t; }
     if (A.whites) { const t = Math.max(0, (c - 0.7) / 0.3); c += A.whites * 0.08 * t * t; }
@@ -236,6 +251,7 @@ export function develop(img, stock, lut, o = {}) {
         cr = cr < 0 ? 0 : cr > 1 ? 1 : cr; cg = cg < 0 ? 0 : cg > 1 ? 1 : cg; cb = cb < 0 ? 0 : cb > 1 ? 1 : cb;
       }
       if (tone) { cr = toneC(cr); cg = toneC(cg); cb = toneC(cb); }
+      if (colour) { const q = colourC(cr, cg, cb, A, hsl); cr = q[0]; cg = q[1]; cb = q[2]; }
       lutApply(lut, cr * 32, cg * 32, cb * 32, res);
       out[i * 4] = res[0]; out[i * 4 + 1] = res[1]; out[i * 4 + 2] = res[2]; out[i * 4 + 3] = 255;
     }
@@ -243,6 +259,32 @@ export function develop(img, stock, lut, o = {}) {
 
   addGrain(out, w, h, stock, pp.grain * (o.grainMul ?? 1), o);
   return { width: w, height: h, data: out, ev };
+}
+
+// vibrance and the colour mixer (eight hue bands: hue, saturation, brightness each), in the film's own encoding
+const BAND = [0, 30, 60, 120, 180, 240, 280, 320];
+const _q = [0, 0, 0];
+function colourC(r, g, b, A, hsl) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  if (d < 1e-5) { _q[0] = r; _q[1] = g; _q[2] = b; return _q; }
+  let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hh = (hh * 60 + 360) % 360;
+  let s = d / (1 - Math.abs(2 * l - 1) + 1e-6), L = l;
+  if (A && A.vib) { const v = A.vib; s *= v > 0 ? 1 + v * (1 - Math.min(1, s)) * 0.9 : 1 + v; }
+  if (hsl) {
+    // blend between the two nearest bands
+    let lo = 7; for (let i = 0; i < 8; i++) if (BAND[i] <= hh) lo = i;
+    const hi = (lo + 1) % 8, span = ((BAND[hi] - BAND[lo] + 360) % 360) || 360, t = ((hh - BAND[lo] + 360) % 360) / span;
+    const a = hsl[lo], c = hsl[hi];
+    const H = (a ? a.h || 0 : 0) * (1 - t) + (c ? c.h || 0 : 0) * t, S = (a ? a.s || 0 : 0) * (1 - t) + (c ? c.s || 0 : 0) * t, V = (a ? a.l || 0 : 0) * (1 - t) + (c ? c.l || 0 : 0) * t;
+    hh = (hh + H * 30 + 360) % 360; s *= 1 + S; L += V * 0.25 * (1 - Math.abs(2 * l - 1));
+  }
+  s = s < 0 ? 0 : s > 1 ? 1 : s; L = L < 0 ? 0 : L > 1 ? 1 : L;
+  const C = (1 - Math.abs(2 * L - 1)) * s, X = C * (1 - Math.abs(((hh / 60) % 2) - 1)), m = L - C / 2;
+  const sec = (hh / 60) | 0;
+  const [r1, g1, b1] = sec === 0 ? [C, X, 0] : sec === 1 ? [X, C, 0] : sec === 2 ? [0, C, X] : sec === 3 ? [0, X, C] : sec === 4 ? [X, 0, C] : [C, 0, X];
+  _q[0] = r1 + m; _q[1] = g1 + m; _q[2] = b1 + m;
+  return _q;
 }
 
 function srgb(v) {

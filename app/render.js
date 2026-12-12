@@ -325,6 +325,7 @@ export async function contactSheets(count, load, stock, roll, info = [], small =
 
 // the whole finish for one frame: turn, crop, date, border
 export function finish(canvas, frame, index, roll, stock, when) {
+  if (roll.mode !== 'larp') canvas = post(canvas, frame);
   let c = shape(canvas, frame.rot || 0, roll.crop || 'orig');
   if (roll.date && when) stamp(c, when);
   if (roll.border === 'white') c = whitePrint(c);
@@ -335,4 +336,52 @@ export function finish(canvas, frame, index, roll, stock, when) {
 export async function jpeg(canvas, quality = 0.92) {
   const b = await canvas.convertToBlob({ type: 'image/jpeg', quality });
   return new Uint8Array(await b.arrayBuffer());
+}
+
+
+// ---- what the editor does after the film: straighten, fade, vignette and sharpen (Edit side only)
+export function post(src, f) {
+  const a = f.adj;
+  if (!a || !(a.angle || a.fade || a.vig || a.sharp)) return src;
+  let c = src;
+  if (a.angle) {
+    const w = c.width, h = c.height, t = Math.abs((a.angle / 10) * Math.PI / 180);
+    const s = Math.cos(t) + Math.sin(t) * (Math.max(w, h) / Math.min(w, h));
+    const o = new OffscreenCanvas(w, h), g = o.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.translate(w / 2, h / 2); g.rotate((a.angle / 10) * Math.PI / 180); g.scale(s, s); g.drawImage(c, -w / 2, -h / 2);
+    c = o;
+  }
+  if (a.fade || a.vig) {
+    const w = c.width, h = c.height, o = new OffscreenCanvas(w, h), g = o.getContext('2d', { willReadFrequently: true });
+    g.drawImage(c, 0, 0);
+    const im = g.getImageData(0, 0, w, h), d = im.data;
+    const fade = (a.fade || 0) / 100, vig = (a.vig || 0) / 100, cx = w / 2, cy = h / 2, rmax = Math.hypot(cx, cy);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        let k = 1, add = 0;
+        if (vig) { const r = Math.hypot(x - cx, y - cy) / rmax, t = r < 0.3 ? 0 : (r - 0.3) / 0.7; k = 1 + vig * 0.95 * t * t; }
+        if (fade) add = fade * 26;
+        for (let j = 0; j < 3; j++) {
+          let v = d[i + j] * k;
+          if (vig > 0) v += 255 * (k - 1) * 0.35;
+          if (fade) v = v * (1 - fade * 0.1) + add;
+          d[i + j] = v < 0 ? 0 : v > 255 ? 255 : v;
+        }
+      }
+    }
+    g.putImageData(im, 0, 0); c = o;
+  }
+  if (a.sharp > 0) {
+    const w = c.width, h = c.height, amt = (a.sharp / 100) * 1.4;
+    const bl = new OffscreenCanvas(w, h), bg = bl.getContext('2d');
+    bg.filter = `blur(${Math.max(0.7, Math.max(w, h) / 2200)}px)`; bg.drawImage(c, 0, 0);
+    const o = new OffscreenCanvas(w, h), g = o.getContext('2d', { willReadFrequently: true });
+    g.drawImage(c, 0, 0);
+    const im = g.getImageData(0, 0, w, h), d = im.data, b = bg.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) { const v = d[i + j] + amt * (d[i + j] - b[i + j]); d[i + j] = v < 0 ? 0 : v > 255 ? 255 : v; }
+    g.putImageData(im, 0, 0); c = o;
+  }
+  return c;
 }

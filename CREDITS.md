@@ -16,3 +16,6 @@
 The colour tables are adaptations of the CC BY-SA works above and are shared under the same licence.
 Film names are trademarks of their makers, used only to say which film a look is modelled on.
 Larproom is not connected with Kodak, Fujifilm, Ilford, CineStill or any film maker.
+
+- **Press Start 2P** (CodeMan38) and **Pixelify Sans** (Stefie Justprince), SIL Open Font License 1.1: the pixel fonts, bundled in `app/fonts`.
+- **three.js** (https://threejs.org), MIT: draws the 3D film canisters. Licence in `app/vendor/three.LICENSE`.

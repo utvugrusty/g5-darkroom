@@ -154,13 +154,49 @@ function devOpts(roll, frame, stock, meta, extra) {
     push: roll.push || 0,
     halation: roll.halation ?? 1,
     balance: tempTint(wbBalance(roll.wb, stock), roll.mode === 'larp' ? null : frame.adj),
-    adj: roll.mode === 'larp' || !frame.adj ? null : Object.fromEntries(Object.entries(frame.adj).map(([k, v]) => [k, v / 100])),
+    adj: roll.mode === 'larp' || !frame.adj ? null : Object.fromEntries(Object.entries(frame.adj).filter(([k]) => !['vig', 'fade', 'sharp', 'angle'].includes(k)).map(([k, v]) => [k, v / 100])),
     grainMul: roll.mode === 'larp' ? 1 : roll.grain ?? 1,
+    curve: roll.mode === 'larp' ? null : curveLut(frame.curve),
+    hsl: roll.mode === 'larp' || !frame.hsl ? null : hslBands(frame.hsl),
     scan: roll.scan || 'neutral',
     seed: hash(frame.name || 'x'),
     fullWidth: fw, fullShort: Math.min(fw, fh),
     ...extra,
   };
+}
+// the tone curve, as 256 steps: a smooth curve through the points the editor holds
+export function curveLut(pts) {
+  if (!pts || pts.length < 2) return null;
+  const p = pts.slice().sort((a, b) => a[0] - b[0]), n = p.length;
+  if (n === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1) return null;
+  const dx = [], m = [];
+  for (let i = 0; i < n - 1; i++) { dx.push(p[i + 1][0] - p[i][0] || 1e-6); m.push((p[i + 1][1] - p[i][1]) / dx[i]); }
+  const t = [m[0]];
+  for (let i = 1; i < n - 1; i++) t.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2);
+  t.push(m[n - 2]);
+  for (let i = 0; i < n - 1; i++) {   // keep it monotone, so the curve never doubles back
+    if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; }
+    const a = t[i] / m[i], b = t[i + 1] / m[i], s = a * a + b * b;
+    if (s > 9) { const k = 3 / Math.sqrt(s); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
+  }
+  const out = new Float32Array(256);
+  let seg = 0;
+  for (let i = 0; i < 256; i++) {
+    const x = i / 255;
+    while (seg < n - 2 && x > p[seg + 1][0]) seg++;
+    if (x <= p[0][0]) { out[i] = p[0][1]; continue; }
+    if (x >= p[n - 1][0]) { out[i] = p[n - 1][1]; continue; }
+    const h = dx[seg], u = (x - p[seg][0]) / h, u2 = u * u, u3 = u2 * u;
+    out[i] = (2 * u3 - 3 * u2 + 1) * p[seg][1] + (u3 - 2 * u2 + u) * h * t[seg] + (-2 * u3 + 3 * u2) * p[seg + 1][1] + (u3 - u2) * h * t[seg + 1];
+    out[i] = Math.max(0, Math.min(1, out[i]));
+  }
+  return out;
+}
+// the colour mixer: a band is { h, s, l } each -100 to 100
+function hslBands(o) {
+  const out = []; let any = false;
+  for (let i = 0; i < 8; i++) { const b = o[i]; out.push(b ? { h: (b.h || 0) / 100, s: (b.s || 0) / 100, l: (b.l || 0) / 100 } : null); if (b && (b.h || b.s || b.l)) any = true; }
+  return any ? out : null;
 }
 function tempTint(b, a) {
   if (!a || (!a.temp && !a.tint)) return b;
