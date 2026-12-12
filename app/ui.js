@@ -1245,7 +1245,7 @@ function LarpResults(dir, roll, reveal) {
         wrap.prepend(cv);
       };
       const cellW = 1 / (idxs.length + (idxs.length + 1) * (2 / 36));
-      idxs.forEach((fi, k) => wrap.append(h('button.hit', { nav: true, 'aria-label': `Frame ${fi + 1}`, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: () => big(fi), oncontextmenu: (e) => popAt([['Cull from here', () => big(fi)], ['Print this frame', () => exportFrame(fi)], ['Print the roll\u2026', () => printDialog()]], e) })));
+      idxs.forEach((fi, k) => wrap.append(h('button.hit', { nav: true, 'aria-label': `Frame ${fi + 1}`, style: { left: `${(2 / 36 * cellW + k * cellW * (1 + 2 / 36)) * 100}%`, width: `${cellW * 100}%` }, onclick: (e) => big(fi, e && e.currentTarget && e.currentTarget.getBoundingClientRect()), oncontextmenu: (e) => popAt([['Cull from here', () => big(fi)], ['Print this frame', () => exportFrame(fi)], ['Print the roll\u2026', () => printDialog()]], e) })));
       box.append(wrap);
       rowIO.observe(wrap);
     }
@@ -1253,11 +1253,16 @@ function LarpResults(dir, roll, reveal) {
   }
   // the reel: zoom into the strip and slide from frame to frame, like winding film through a viewer.
   // It is also where the roll gets culled: a rating stamped on the strip's border, a check mark for keepers, and scissors for the rest.
-  function big(start) {
+  function big(start, from) {
     let idx = start, root, track, counter, dots, scrub, thumbEl, fillEl, tickEl, tickDirty = true, slotW = 1, H = 1, drag = null, wheelAt = 0, ro, rates, keepBtn, cutBtn, note, onKey, busy = false;
     const slots = [], done = new Set(), RATIO = 40 / 35;      // a strip frame is 40 wide for every 35 tall
-    async function fill(i) {
-      if (i < 0 || i >= frames.length || done.has(i)) return;
+    const fp = new Map();
+    function fill(i) {
+      if (i < 0 || i >= frames.length) return Promise.resolve();
+      if (done.has(i)) return fp.get(i) || Promise.resolve();
+      const p = fill0(i); fp.set(i, p); return p;
+    }
+    async function fill0(i) {
       done.add(i);
       try {
         const c = await loadScan(i);
@@ -1361,6 +1366,23 @@ function LarpResults(dir, roll, reveal) {
           h('button.btn.rback', { onclick: () => closeOverlay() }, 'Back to the roll'),
           h('div.rtop', {}, h('button.btn', { onclick: () => printDialog() }, 'Print the roll…'), h('button.btn', { onclick: () => exportFrame(idx) }, 'Print this frame'))));
         near();
+        if (from && !REDUCED) {                 // the strip you tapped moves toward the camera, rather than a new one appearing
+          const stage = el.querySelector('.rstage');
+          stage.style.animation = 'none'; stage.style.opacity = '0'; stage.style.transformOrigin = '0 0';
+          const rb = h('i.rbg'); rb.style.background = getComputedStyle(el).backgroundImage; rb.style.opacity = '0'; el.prepend(rb); el.classList.add('fly', 'flying');
+          layout();
+          const sx = el.clientWidth / 2, sy = el.clientHeight / 2 + H * 0.5 - H * 0.62;
+          const k = from.width / slotW;
+          const tx = from.left + from.width / 2 - k * sx, ty = from.top + from.height / 2 - k * sy;
+          stage.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
+          Promise.all([0, 1, -1, 2, -2].map((d) => fill(idx + d))).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+            stage.style.opacity = '1'; rb.style.opacity = '1';
+            stage.style.transition = 'transform .62s cubic-bezier(.2,.8,.2,1)';
+            stage.style.transform = 'none';
+            el.classList.remove('flying');
+            setTimeout(() => { stage.style.transition = ''; stage.style.transformOrigin = ''; }, 700);
+          })));
+        }
         onKey = (e) => {
           if (stack[stack.length - 1] !== self || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
           const k = e.key.toLowerCase();

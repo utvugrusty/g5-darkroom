@@ -566,3 +566,9 @@ body[data-look="max"][data-area="edit"] .view .badge { font-family: 'JetBrains M
 /* canisters: Max is chrome and pop, Min is soft and matte */
 body[data-look="max"] img.can-img { filter: saturate(1.25) contrast(1.06) drop-shadow(0 7px 9px #000c) drop-shadow(0 0 10px #ffb04a30); }
 body[data-look="min"] img.can-img { filter: drop-shadow(0 3px 5px #0006); }
+
+/* the reel opens by moving the strip you tapped toward the camera */
+.reelview .rcull, .reelview .rtop, .reelview .rback, .reelview .rcount, .reelview .rdots, .reelview .rscrub { transition: opacity .35s .3s; }
+.reelview.fly { background: none !important; }
+.reelview .rbg { position: absolute; inset: 0; transition: opacity .5s; pointer-events: none; }
+.reelview.flying .rcull, .reelview.flying .rtop, .reelview.flying .rback, .reelview.flying .rcount, .reelview.flying .rdots, .reelview.flying .rscrub { opacity: 0; transition: none; }
